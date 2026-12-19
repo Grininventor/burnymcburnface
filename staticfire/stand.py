@@ -76,6 +76,12 @@ class StandNode:
         self.postfire_end = 0.0
         self.last_hb = 0.0
         self.seq = 0
+        # events are sent 3 times (radio packets get lost); the station drops
+        # repeats by id. The boot prefix keeps ids unique across stand restarts.
+        self._ev_boot = secrets.token_hex(3)
+        self._ev_n = 0
+        self._ev_lock = threading.Lock()
+        self._ev_resend: list = []          # [due, msg]
         self.handled_cmds: dict[int, dict] = {}   # cmd id -> ack (dedup retries)
         self.tare = np.zeros(len(self.chans))
         self.latest_eng = np.zeros(len(self.chans))
@@ -120,12 +126,30 @@ class StandNode:
         except Exception as e:
             log.error("radio write failed: %s", e)
 
+    EVENT_RESEND_S = (0.3, 1.0)
+
+    def send_event(self, obj: dict) -> None:
+        with self._ev_lock:
+            self._ev_n += 1
+            obj["eid"] = f"{self._ev_boot}-{self._ev_n}"
+            now = time.monotonic()
+            self._ev_resend.extend([now + d, obj] for d in self.EVENT_RESEND_S)
+        self.send_json(P.Msg.EVENT, obj)
+
+    def _resend_events(self) -> None:
+        now = time.monotonic()
+        with self._ev_lock:
+            due = [m for d, m in self._ev_resend if d <= now]
+            self._ev_resend = [x for x in self._ev_resend if x[0] > now]
+        for m in due:
+            self.send_json(P.Msg.EVENT, m)
+
     def emit(self, event: str, t: float | None = None, **kw) -> None:
         log.info("EVENT %s %s", event, kw)
         if t is None:
             t = self.now_daq()
         self.rec.event(t, event, **kw)
-        self.send_json(P.Msg.EVENT, {"event": event, "t": round(t, 4), **kw})
+        self.send_event({"event": event, "t": round(t, 4), **kw})
 
     def now_daq(self) -> float:
         return self.daq_time + (time.monotonic() - self.daq_time_mono)
@@ -291,7 +315,7 @@ class StandNode:
         name = self.rec.stop()
         if name:
             self.last_run = name
-            self.send_json(P.Msg.EVENT, {"event": "run_saved", "name": name})
+            self.send_event({"event": "run_saved", "name": name})
             log.info("saved %s", name)
 
     # ------------------------------------------------------------ commands
@@ -579,6 +603,7 @@ class StandNode:
                         if ack.get("cmd") in ("arm", "fire", "abort", "disarm"):
                             self.send_json(P.Msg.STATUS, self.status())
                 self.tick()
+                self._resend_events()
                 if time.monotonic() >= next_status:
                     self.send_json(P.Msg.STATUS, self.status())
                     fast = self.state in (ARMED, COUNTDOWN, FIRING)

@@ -54,6 +54,7 @@ class StationClient:
         self.data_dir = Path(cfg["station"]["data_dir"])
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._backup_f = None
+        self._seen_eids: list = []          # events are sent 3 times; drop the copies
         self._backup_name = ""
 
         self._xfer_id = 0
@@ -174,6 +175,12 @@ class StationClient:
                 cb(t, d)
         elif fr.type == P.Msg.EVENT:
             ev = fr.json()
+            eid = ev.pop("eid", None)
+            if eid is not None:
+                if eid in self._seen_eids:
+                    return
+                self._seen_eids.append(eid)
+                del self._seen_eids[:-500]
             if self._backup_f:
                 self._backup_f.write(f"#event={json.dumps(ev)}\n")
             for cb in self.on_event:

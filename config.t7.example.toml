@@ -125,7 +125,7 @@ post_fire_s    = 30           # stop this long after ignition at the latest
 end_on_burnout = true
 burnout_pct    = 5.0          # % of peak thrust
 burnout_hold_s = 1.0
-post_burn_s    = 3.0
+post_burn_s    = 10.0         # keep recording after burnout, in case it relights
 max_record_s = 600
 
 [telemetry]

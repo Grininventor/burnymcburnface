@@ -68,6 +68,7 @@ Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE
   The station's ARM button also stays disabled until "range is clear" is ticked, and
   that box unticks itself after every test. Arming starts recording, so you get a
   pre-fire baseline.
+- At the station, **FIRE** only works while SHIFT is held, so a stray click can't fire.
 - **FIRE** must include a random key that came back in the ARM reply. A stale or
   duplicated packet, or a second station, can't fire the motor.
 - **The countdown runs on the stand**, so radio lag can't shift T-0.
@@ -369,7 +370,9 @@ Test procedure in the GUI:
 2. Fill in the motor info, especially propellant mass and throat Ø.
 3. Connect the igniter and confirm continuity shows **OK**.
 4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
-5. Press **FIRE** and confirm. Watch the countdown; **Esc / ABORT** stops it.
+5. Hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held,
+   and can't be pressed from the keyboard). Watch the countdown; **Esc / ABORT**
+   stops it.
    A voice calls out "Armed", the countdown ("Ten … One"), "Ignition", "Abort" and
    "Test complete". Untick **Voice announcements** to silence it.
 6. A few seconds after burnout, the stand stops recording. The station then downloads
@@ -387,8 +390,9 @@ while recording. In external ignition mode, **▶ START TEST** becomes
 
 The stand watches the thrust after ignition. Once thrust has stayed below
 `burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), it announces burnout,
-records `post_burn_s` (3 s) more for the tail, then saves. If the motor chuffs and
-relights, the countdown to the end is cancelled. `post_fire_s` (30 s after ignition)
+keeps recording `post_burn_s` (10 s), then saves. If the motor chokes and starts
+burning again in that time, the voice says "Burn resumed", the end is cancelled, and
+the stand waits for the next burnout. `post_fire_s` (30 s after ignition)
 is the limit: it ends a misfire or a hang-fire recording, and is the only rule when
 there is no thrust channel or `end_on_burnout = false`. All of these are under
 `[recording]` in the config.

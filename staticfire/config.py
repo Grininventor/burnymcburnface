@@ -42,7 +42,7 @@ DEFAULTS: dict = {
         "end_on_burnout": True,   # stop earlier, once thrust is back to zero
         "burnout_pct": 5.0,       # "zero" = below this % of peak thrust ...
         "burnout_hold_s": 1.0,    # ... for this long
-        "post_burn_s": 3.0,       # then record this much more
+        "post_burn_s": 10.0,      # then record this much more (catches a relight)
         "max_record_s": 600,
     },
     "telemetry": {

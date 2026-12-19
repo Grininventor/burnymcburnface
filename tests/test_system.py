@@ -324,7 +324,7 @@ def test_unknown_sensor_rejected(tmp_path):
         validate(cfg)
 
 
-def _fire_and_wait(cl, timeout=40):
+def _fire_and_wait(cl, timeout=45):
     events = []
     cl.on_event.append(events.append)
     time.sleep(1.0)
@@ -347,8 +347,8 @@ def test_test_ends_at_burnout_not_timer(tmp_path):
         assert "burnout" in ev and "run_saved" in ev, [e["event"] for e in events]
         safe = ev["safe"]
         assert safe["reason"] == "test complete"
-        # sim burn is 1.8 s; + 1 s below threshold + 3 s tail, not 30 s
-        assert 4.0 < safe["t"] - ev["ignition"]["t"] < 9.0
+        # sim burn ~2.2 s; + 1 s below threshold + 10 s tail, not 30 s
+        assert 11.0 < safe["t"] - ev["ignition"]["t"] < 17.0
         assert ev["burnout"]["peak_n"] > 100
     finally:
         cl.stop(); node.running = False; th.join(2)
@@ -366,5 +366,35 @@ def test_misfire_falls_back_to_time_limit(tmp_path):
         assert "burnout" not in names and "run_saved" in names, names
         safe = next(e for e in events if e["event"] == "safe")
         assert safe["reason"] == "test complete (time limit)"
+    finally:
+        cl.stop(); node.running = False; th.join(2)
+
+
+def test_relight_after_burnout_keeps_recording(tmp_path):
+    """A motor that chokes, goes quiet, then burns again: the second burn must
+    be recorded and the test must end after the SECOND burnout."""
+    cfg = base_cfg(tmp_path)
+    cfg["recording"]["post_fire_s"] = 40
+    node, th, cl = start_system(cfg)
+    node.daq.relight = (6.0, 1.0)          # quiet ~3.5 s after the first burn, then relights
+    try:
+        events = _fire_and_wait(cl, timeout=50)
+        names = [e["event"] for e in events]
+        assert names.count("burnout") == 2 and "burn_resumed" in names, names
+        assert names.index("burnout") < names.index("burn_resumed")
+        ign = next(e["t"] for e in events if e["event"] == "ignition")
+        safe = next(e for e in events if e["event"] == "safe")
+        assert safe["reason"] == "test complete"
+        # second burn ends ~7.4 s after the igniter fired, + 1 s + 10 s
+        assert 16.0 < safe["t"] - ign < 22.0
+        # and the relight is in the saved data
+        run = next(e["name"] for e in events if e["event"] == "run_saved")
+        from staticfire.runfile import load_run
+        r = load_run(Path(cfg["recording"]["data_dir"]) / run)
+        t, f = r["t"], r["eng"][:, 0]
+        burning = t[f > 50]
+        gaps = np.diff(burning)
+        assert gaps.max() > 2.5          # two separate burns, with the quiet gap between
+        assert burning[-1] > burning[np.argmax(gaps)] + 0.5
     finally:
         cl.stop(); node.running = False; th.join(2)

@@ -349,6 +349,7 @@ class SimDaq:
         self.ign_delay = 0.35
         self.burn = 1.8
         self.avg_thrust = 140.0     # N
+        self.relight: tuple | None = None   # (start s after ignition, duration s), tests
         self.cf_at = 1.45 * np.pi * (0.008 / 2) ** 2   # Cf * At  (m^2)
 
     def start(self) -> None:
@@ -367,6 +368,10 @@ class SimDaq:
         tail = (tb >= b) & (tb < b + 0.35)
         x = (tb[tail] - b) / 0.35
         f[tail] = 0.8 * self.avg_thrust * (1 - x) ** 2
+        if self.relight:
+            a, d = self.relight
+            r = (tb >= a) & (tb < a + d)
+            f[r] = 0.6 * self.avg_thrust * np.sin(np.pi * (tb[r] - a) / d)
         return f
 
     def read_block(self) -> tuple[float, np.ndarray]:

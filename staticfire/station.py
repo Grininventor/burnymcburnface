@@ -178,7 +178,10 @@ class TestTab(QtWidgets.QWidget):
         sl.addWidget(self.chk_clear)
         row = QtWidgets.QHBoxLayout()
         self.b_arm = big_button("ARM", "#d68910")
-        self.b_fire = big_button(f"FIRE ({cfg['safety']['countdown_s']} s countdown)", "#c0392b")
+        self.b_fire = big_button("FIRE", "#c0392b")
+        # FIRE is only clickable while SHIFT is held: no keyboard focus, so it
+        # can't be triggered with space/enter either
+        self.b_fire.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         row.addWidget(self.b_arm)
         row.addWidget(self.b_fire)
         sl.addLayout(row)
@@ -296,6 +299,8 @@ class TestTab(QtWidgets.QWidget):
         self.voice.enabled = self.chk_voice.isChecked()
         self.caller = CountdownCaller(int(cfg["safety"]["countdown_s"]))
         self.last_link = None
+        self.shift = False
+        QtWidgets.QApplication.instance().installEventFilter(self)
         self.last_state = None
         self.plot_dirty = False
         # telemetry of the current recording, shown whole when the test ends
@@ -378,15 +383,45 @@ class TestTab(QtWidgets.QWidget):
         self.start_collecting()
         self.run_cmd("arm", lambda: self.cl.arm(meta))
 
+    # ------------------------------------------------------------ hold SHIFT to fire
+    def shift_down(self) -> bool:
+        mods = QtGui.QGuiApplication.queryKeyboardModifiers()
+        return self.shift or bool(mods & QtCore.Qt.KeyboardModifier.ShiftModifier)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
+                and ev.key() == QtCore.Qt.Key.Key_Shift:
+            down = t == QtCore.QEvent.Type.KeyPress
+            if down != self.shift:
+                self.shift = down
+                self.update_fire_button()
+        elif t == QtCore.QEvent.Type.ApplicationDeactivate and self.shift:
+            self.shift = False             # released while another app had focus
+            self.update_fire_button()
+        return False
+
+    def update_fire_button(self):
+        st = self.cl.status
+        ready = self.cl.link_ok and st.get("state") == "ARMED" and self.cl.arm_key is not None
+        cd = self.cfg["safety"]["countdown_s"]
+        if ready and self.shift:
+            set_text(self.b_fire, f"FIRE  ({cd} s countdown)")
+            style_button(self.b_fire, "#e74c3c")
+        elif ready:
+            set_text(self.b_fire, "hold SHIFT to fire")
+            style_button(self.b_fire, "#c0392b", disabled_color="#a9574f")
+        else:
+            set_text(self.b_fire, "FIRE")
+            style_button(self.b_fire, "#c0392b")
+        self.b_fire.setEnabled(ready and self.shift)
+
     def do_fire(self):
-        r = QtWidgets.QMessageBox.warning(
-            self, "Confirm FIRE",
-            f"Start the {self.cfg['safety']['countdown_s']} s countdown and fire "
-            f"'{self.f_motor.text()}'?\n\nPress ESC / ABORT at any time to stop.",
-            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-            QtWidgets.QMessageBox.StandardButton.No)
-        if r == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.run_cmd("fire", self.cl.fire)
+        if not self.shift_down():          # belt and braces: SHIFT must be held now
+            self.say("FIRE ignored: hold SHIFT while clicking")
+            return
+        self.say("FIRE sent")
+        self.run_cmd("fire", self.cl.fire)
 
     def do_abort(self):
         self.say("STOP sent" if self.mode == "external" else "ABORT sent")
@@ -519,6 +554,8 @@ class TestTab(QtWidgets.QWidget):
             v.speak("abort")
         elif e == "burnout":
             v.speak("burnout")
+        elif e == "burn_resumed":
+            v.speak("resumed")
         elif e == "safe":
             prev, reason = ev.get("prev"), ev.get("reason", "")
             if reason.startswith("test complete"):
@@ -627,7 +664,7 @@ class TestTab(QtWidgets.QWidget):
             set_text(self.b_arm, "ARM")
             style_button(self.b_arm, "#d68910")
             self.b_arm.setEnabled(safe and self.chk_clear.isChecked())
-        self.b_fire.setEnabled(link and state == "ARMED" and self.cl.arm_key is not None)
+        self.update_fire_button()
         self.b_tare.setEnabled(safe)
         stand_sensors = st.get("sensors", {})
         for ch, cb in self.sensor_boxes.items():
