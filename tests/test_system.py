@@ -398,3 +398,27 @@ def test_relight_after_burnout_keeps_recording(tmp_path):
         assert burning[-1] > burning[np.argmax(gaps)] + 0.5
     finally:
         cl.stop(); node.running = False; th.join(2)
+
+
+def test_slow_ignition_igniter_kick_is_not_a_burn(tmp_path):
+    """Igniter kick (a short thrust spike), then nothing for 12 s while the
+    motor slowly comes up to pressure. The kick must not count as a burn that
+    ended (that would stop the recording ~11 s after it, before the motor)."""
+    cfg = base_cfg(tmp_path)
+    cfg["recording"]["post_fire_s"] = 40
+    node, th, cl = start_system(cfg)
+    node.daq.igniter_spike = (60.0, 0.15)
+    node.daq.ign_delay = 12.0
+    try:
+        events = _fire_and_wait(cl, timeout=50)
+        names = [e["event"] for e in events]
+        assert names.count("burnout") == 1 and "burn_resumed" not in names, names
+        ign = next(e["t"] for e in events if e["event"] == "ignition")
+        burnout = next(e for e in events if e["event"] == "burnout")
+        assert burnout["peak_n"] > 150                 # the motor's peak, not the kick's
+        safe = next(e for e in events if e["event"] == "safe")
+        assert safe["reason"] == "test complete"
+        # motor burns ~12-14.2 s after the igniter, + 1 s + 10 s
+        assert 23.0 < safe["t"] - ign < 29.0
+    finally:
+        cl.stop(); node.running = False; th.join(2)

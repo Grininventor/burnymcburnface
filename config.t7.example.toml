@@ -123,6 +123,7 @@ data_dir    = "runs_stand"    # better on a USB stick/SSD than the Pi SD card
 # the limit (also used for a misfire, or when there is no thrust channel).
 post_fire_s    = 30           # stop this long after ignition at the latest
 end_on_burnout = true
+min_burn_s     = 0.5          # thrust must last this long to count (not the igniter kick)
 burnout_pct    = 5.0          # % of peak thrust
 burnout_hold_s = 1.0
 post_burn_s    = 10.0         # keep recording after burnout, in case it relights

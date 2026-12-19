@@ -268,7 +268,8 @@ class StandNode:
         c = self.chans[self.thrust_idx]
         hist = (self._hist[:, self.thrust_idx] - c["offset_v"]) * c["scale"]
         self.burn = {"base": float(np.nanmedian(hist)), "noise": float(np.nanstd(hist)),
-                     "peak": 0.0, "lit": False, "below": None, "end": None, "t0": now}
+                     "peak": 0.0, "above_s": 0.0, "lit": False, "below": None,
+                     "end": None, "t0": now}
 
     def _watch_burn(self, volts: np.ndarray) -> None:
         """Called with the lock held for every DAQ block while FIRING/POSTFIRE."""
@@ -276,27 +277,32 @@ class StandNode:
         if b is None:
             return
         c = self.chans[self.thrust_idx]
-        f = float(np.nanmedian((volts[:, self.thrust_idx] - c["offset_v"]) * c["scale"])) \
-            - b["base"]
+        fs = (volts[:, self.thrust_idx] - c["offset_v"]) * c["scale"] - b["base"]
+        f = float(np.nanmedian(fs))
         now = time.monotonic()
         on = max(self.cfg["igniter"]["detect_thrust_n"], 8 * b["noise"])
+        # a burn only counts after min_burn_s of thrust in total: the igniter's
+        # own kick (a spike, then nothing while the motor slowly comes up to
+        # pressure) must not be taken for a burn that already ended
+        b["above_s"] += float(np.count_nonzero(fs > on)) / self.daq.rate
+        if not b["lit"]:
+            if b["above_s"] < r.get("min_burn_s", 0.5):
+                return                      # waiting for the motor (or a misfire)
+            b["lit"] = True
+            b["peak"] = 0.0                 # peak of the motor, not of the igniter kick
         b["peak"] = max(b["peak"], f)
         if f > on:
-            if not b["lit"]:
-                b["lit"] = True
             if b["end"] is not None:                 # it relit (chuffing): keep going
                 b["end"] = None
                 self.emit("burn_resumed")
             b["below"] = None
             return
-        if not b["lit"]:
-            return                                   # no thrust yet (or misfire): time limit
         off = max(on, b["peak"] * r.get("burnout_pct", 5.0) / 100)
         if f < off and b["end"] is None:
             if b["below"] is None:
                 b["below"] = now
             elif now - b["below"] >= r.get("burnout_hold_s", 1.0):
-                b["end"] = now + r.get("post_burn_s", 3.0)
+                b["end"] = now + r.get("post_burn_s", 10.0)
                 self.emit("burnout", peak_n=round(b["peak"], 1),
                           after_s=round(b["below"] - b["t0"], 2))
         elif f >= off:

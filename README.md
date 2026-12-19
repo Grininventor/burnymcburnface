@@ -388,7 +388,10 @@ while recording. In external ignition mode, **▶ START TEST** becomes
 
 ### When a test ends
 
-The stand watches the thrust after ignition. Once thrust has stayed below
+The stand watches the thrust after ignition. Thrust only counts as the burn once
+there has been `min_burn_s` (0.5 s) of it, so the igniter's own kick in a slow
+ignition (a spike, then nothing until the motor comes up to pressure) is ignored and
+the stand keeps waiting for the motor. Once thrust has stayed below
 `burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), it announces burnout,
 keeps recording `post_burn_s` (10 s), then saves. If the motor chokes and starts
 burning again in that time, the voice says "Burn resumed", the end is cancelled, and

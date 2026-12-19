@@ -40,6 +40,7 @@ DEFAULTS: dict = {
         "data_dir": "runs_stand",
         "post_fire_s": 30,        # limit: stop this long after ignition at the latest
         "end_on_burnout": True,   # stop earlier, once thrust is back to zero
+        "min_burn_s": 0.5,        # thrust must last this long to count as the burn
         "burnout_pct": 5.0,       # "zero" = below this % of peak thrust ...
         "burnout_hold_s": 1.0,    # ... for this long
         "post_burn_s": 10.0,      # then record this much more (catches a relight)

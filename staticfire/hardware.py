@@ -350,6 +350,7 @@ class SimDaq:
         self.burn = 1.8
         self.avg_thrust = 140.0     # N
         self.relight: tuple | None = None   # (start s after ignition, duration s), tests
+        self.igniter_spike: tuple | None = None   # (N, s) thrust from the igniter itself
         self.cf_at = 1.45 * np.pi * (0.008 / 2) ** 2   # Cf * At  (m^2)
 
     def start(self) -> None:
@@ -393,6 +394,10 @@ class SimDaq:
         else:
             tf = tb = np.full_like(t, -1.0)
         thrust = self._thrust(tb)
+        if self.igniter_spike and fire_t is not None:
+            amp, dur = self.igniter_spike
+            s = (tf >= 0) & (tf < dur)
+            thrust[s] += amp * np.sin(np.pi * tf[s] / dur)
 
         out = np.empty((self.block, len(self.chans)))
         for j, c in enumerate(self.chans):
