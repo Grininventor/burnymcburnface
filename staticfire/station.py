@@ -21,6 +21,7 @@ from .analysis import analyze, plot as plot_analysis, summary_rows, write_report
 from .config import load_config
 from .runfile import export_csv, load_run
 from .station_client import CommandError, StationClient
+from .voice import CountdownCaller, Voice
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -43,10 +44,30 @@ class Bridge(QtCore.QObject):
 def big_button(text: str, color: str, height: int = 48) -> QtWidgets.QPushButton:
     b = QtWidgets.QPushButton(text)
     b.setMinimumHeight(height)
+    style_button(b, color)
+    return b
+
+
+def style_button(b: QtWidgets.QPushButton, color: str, disabled_color: str = "#7f8c8d") -> None:
+    """Restyle only when the colour changes (setStyleSheet is expensive)."""
+    key = (color, disabled_color)
+    if getattr(b, "_style_key", None) == key:
+        return
+    b._style_key = key
     b.setStyleSheet(
         f"QPushButton{{background:{color};color:white;font-weight:bold;font-size:15px;"
-        f"border-radius:6px}} QPushButton:disabled{{background:#7f8c8d;color:#ccc}}")
-    return b
+        f"border-radius:6px}} QPushButton:disabled{{background:{disabled_color};color:#eee}}")
+
+
+def set_text(w, text: str) -> None:
+    if w.text() != text:
+        w.setText(text)
+
+
+def set_style(w, css: str) -> None:
+    if getattr(w, "_css", None) != css:
+        w._css = css
+        w.setStyleSheet(css)
 
 
 # =================================================================== Test tab
@@ -120,12 +141,10 @@ class TestTab(QtWidgets.QWidget):
             left.addWidget(sbx)
 
         # ---- controls
-        row = QtWidgets.QHBoxLayout()
         self.b_tare = QtWidgets.QPushButton("Tare sensors")
-        self.b_rec = QtWidgets.QPushButton("Start recording")
-        row.addWidget(self.b_tare)
-        row.addWidget(self.b_rec)
-        left.addLayout(row)
+        left.addWidget(self.b_tare)
+        self.b_rec = big_button("● START RECORDING", "#34495e", 52)
+        left.addWidget(self.b_rec)
 
         sbox = QtWidgets.QGroupBox("Firing")
         self.sbox = sbox
@@ -147,6 +166,9 @@ class TestTab(QtWidgets.QWidget):
         self.ext_note.setWordWrap(True)
         self.ext_note.hide()
         sl.addWidget(self.ext_note)
+        self.chk_voice = QtWidgets.QCheckBox("Voice announcements (countdown)")
+        self.chk_voice.setChecked(bool(cfg["station"].get("voice", True)))
+        sl.addWidget(self.chk_voice)
         self.mode = None
         left.addWidget(sbox)
 
@@ -167,6 +189,7 @@ class TestTab(QtWidgets.QWidget):
         self.countdown_lbl.setStyleSheet("font-size:44px;font-weight:bold;color:#c0392b")
         self.countdown_lbl.hide()
         right.addWidget(self.countdown_lbl)
+        # 1 px antialiased lines: ~100x faster to draw than 2 px (measured)
         pg.setConfigOptions(antialias=True)
         self.glw = pg.GraphicsLayoutWidget()
         right.addWidget(self.glw, 1)
@@ -182,7 +205,10 @@ class TestTab(QtWidgets.QWidget):
                 first = p
             else:
                 p.setXLink(first)
-            self.curves[i] = p.plot(pen=pg.mkPen(PLOT_COLORS[k % len(PLOT_COLORS)], width=2))
+            p.setClipToView(True)
+            p.setDownsampling(auto=True, mode="peak")
+            self.curves[i] = p.plot(pen=pg.mkPen(PLOT_COLORS[k % len(PLOT_COLORS)], width=1),
+                                    skipFiniteCheck=True)
         if first is not None:
             p.setLabel("bottom", "stand time [s]")
 
@@ -202,7 +228,7 @@ class TestTab(QtWidgets.QWidget):
         # ---- wiring
         self.b_tare.clicked.connect(lambda: self.run_cmd("tare", lambda: self.cl.command("tare")))
         self.b_rec.clicked.connect(self.toggle_rec)
-        self.b_arm.clicked.connect(self.do_arm)
+        self.b_arm.clicked.connect(self.arm_clicked)
         self.b_fire.clicked.connect(self.do_fire)
         self.b_abort.clicked.connect(self.do_abort)
         self.b_refresh.clicked.connect(self.refresh_runs)
@@ -215,8 +241,20 @@ class TestTab(QtWidgets.QWidget):
         self.br.result.connect(self.on_result)
         self.br.progress.connect(lambda a, b: (self.prog.setMaximum(b), self.prog.setValue(a)))
 
-        self.timer = QtCore.QTimer(self, interval=60, timeout=self.refresh)
+        self.voice = Voice(cfg["station"].get("voice_name", ""),
+                           int(cfg["safety"]["countdown_s"]), self)
+        self.chk_voice.toggled.connect(lambda on: setattr(self.voice, "enabled", on))
+        self.voice.enabled = self.chk_voice.isChecked()
+        self.caller = CountdownCaller(int(cfg["safety"]["countdown_s"]))
+        self.last_link = None
+        self.last_state = None
+        self.plot_dirty = False
+
+        self.timer = QtCore.QTimer(self, interval=150, timeout=self.refresh)       # labels
         self.timer.start()
+        self.plot_timer = QtCore.QTimer(self, interval=50, timeout=self.update_plots)
+        self.plot_timer.start()
+        self.voice_timer = QtCore.QTimer(self, interval=20, timeout=self.voice_tick)
         self.refresh()
 
     @staticmethod
@@ -261,11 +299,19 @@ class TestTab(QtWidgets.QWidget):
     def toggle_rec(self):
         # act on what the button said when it was clicked, not on a status
         # update that may have arrived a moment later
-        if self.b_rec.text().startswith("Stop"):
+        if "STOP" in self.b_rec.text():
             self.run_cmd("rec_stop", lambda: self.cl.command("rec_stop"))
         else:
             meta = self.meta()
             self.run_cmd("rec_start", lambda: self.cl.command("rec_start", meta=meta))
+
+    def arm_clicked(self):
+        # in external mode the START TEST button is also the STOP button;
+        # act on what it showed when clicked
+        if self.mode == "external" and "STOP" in self.b_arm.text():
+            self.do_abort()
+        else:
+            self.do_arm()
 
     def do_arm(self):
         meta = self.meta()
@@ -287,7 +333,7 @@ class TestTab(QtWidgets.QWidget):
             self.run_cmd("fire", self.cl.fire)
 
     def do_abort(self):
-        self.say("ABORT sent")
+        self.say("STOP sent" if self.mode == "external" else "ABORT sent")
         self.run_cmd("abort", self.cl.abort)
 
     def refresh_runs(self):
@@ -325,17 +371,70 @@ class TestTab(QtWidgets.QWidget):
             self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
 
     def on_status(self, st: dict):
-        self.state = st.get("state", "?")
+        prev, self.state = self.state, st.get("state", "?")
+        if self.state == "COUNTDOWN" and prev != "COUNTDOWN" and self.caller.said:
+            self.caller.reset()        # new countdown, even if its start event was lost
+        if self.state == "COUNTDOWN" and "countdown" in st:
+            self.caller.update(float(st["countdown"]), time.monotonic())
+            if not self.voice_timer.isActive():
+                self.voice_timer.start()
 
     def on_telem(self, t, d):
         self.buf_t.extend(t.tolist())
         for j in range(d.shape[1]):
             self.buf[j].extend(d[:, j].tolist())
+        self.plot_dirty = True
+
+    def voice_tick(self):
+        if self.state != "COUNTDOWN" and "ignition" in self.caller.said or \
+                self.state in ("SAFE", "NO LINK"):
+            self.voice_timer.stop()
+            return
+        for word in self.caller.tick(time.monotonic()):
+            self.voice.speak(word)
+
+    def update_plots(self):
+        if not self.plot_dirty or not self.buf_t:
+            return
+        self.plot_dirty = False
+        t = np.fromiter(self.buf_t, float)
+        for i, curve in self.curves.items():
+            y = np.fromiter(self.buf[i], float)
+            m = min(len(t), len(y))
+            curve.setData(t[-m:], y[-m:])
 
     def on_event(self, ev: dict):
         e = ev.get("event")
         detail = {k: v for k, v in ev.items() if k not in ("event", "t")}
         self.say(f"[stand] {e} {json.dumps(detail) if detail else ''}")
+        v = self.voice
+        if e == "armed":
+            v.speak("armed")
+        elif e == "countdown":
+            self.caller.reset()
+            self.caller.update(float(ev.get("seconds", 0)), time.monotonic())
+            self.voice_timer.start()
+        elif e == "ignition" and self.mode != "external":
+            if "ignition" not in self.caller.said:     # local clock didn't get there first
+                self.caller.said.add("ignition")
+                v.speak("ignition")
+        elif e in ("ignition", "thrust_detected"):
+            v.speak("detected")
+        elif e == "waiting":
+            v.speak("waiting")
+        elif e == "abort":
+            v.speak("abort")
+        elif e == "safe":
+            prev, reason = ev.get("prev"), ev.get("reason", "")
+            if reason == "test complete":
+                v.speak("complete")
+            elif prev == "COUNTDOWN":
+                self.caller.said.add("ignition")       # never say ignition after an abort
+                v.speak("abort")
+            elif prev == "ARMED":
+                v.speak("disarmed")
+            elif prev == "WAITING":
+                v.speak("stopped")
         if e == "run_saved":
             self.refresh_runs()
             if self.chk_auto.isChecked() and ev.get("name"):
@@ -349,8 +448,11 @@ class TestTab(QtWidgets.QWidget):
         self.chk_clear.setVisible(not ext)
         self.b_fire.setVisible(not ext)
         self.ext_note.setVisible(ext)
-        self.b_arm.setText("START TEST\n(record + wait for ignition)" if ext else "ARM")
-        self.b_abort.setText("STOP RECORDING   [Esc]" if ext else "ABORT / DISARM   [Esc]")
+        # external mode: START TEST toggles into STOP RECORDING, so the separate
+        # record and abort buttons go away (Esc still stops)
+        self.b_rec.setVisible(not ext)
+        self.b_abort.setVisible(not ext)
+        self.b_arm.setText("ARM")
         self.say(f"stand is in {mode} ignition mode")
 
     def refresh(self):
@@ -361,35 +463,69 @@ class TestTab(QtWidgets.QWidget):
         mode = st.get("mode", "internal")
         if mode != self.mode:
             self.apply_mode(mode)
+        if self.last_link and not link and self.last_state not in (None, "SAFE"):
+            self.voice.speak("link_lost")
+        self.last_link, self.last_state = link, (state if link else self.last_state)
+
         extra = ""
         if state == "ARMED" and "arm_left" in st:
             extra = f"<br><span style='font-size:12px'>auto-disarm in {st['arm_left']} s</span>"
         if state == "WAITING" and "wait_left" in st:
             extra = (f"<br><span style='font-size:12px'>for ignition; recording stops in "
                      f"{st['wait_left']} s</span>")
-        self.state_lbl.setText(f"{state}{' (SIM)' if st.get('sim') else ''}{extra}")
-        self.state_lbl.setStyleSheet(
-            f"background:{col};color:white;font-size:28px;font-weight:bold;border-radius:8px")
+        set_text(self.state_lbl, f"{state}{' (SIM)' if st.get('sim') else ''}{extra}")
+        set_style(self.state_lbl, f"background:{col};color:white;font-size:28px;"
+                                  "font-weight:bold;border-radius:8px")
         age = self.cl.link_age
-        self.link_lbl.setText(
-            f"<b style='color:{'#1e8449' if link else '#c0392b'}'>"
-            f"{'OK' if link else 'LOST'}</b> ({'-' if age == float('inf') else f'{age:.1f} s'}"
-            f", bad frames {self.cl.dec.bad_frames})")
+        set_text(self.link_lbl,
+                 f"<b style='color:{'#1e8449' if link else '#c0392b'}'>"
+                 f"{'OK' if link else 'LOST'}</b> ({'-' if age == float('inf') else f'{age:.1f} s'}"
+                 f", bad frames {self.cl.dec.bad_frames})")
         cont = st.get("cont")
-        self.cont_lbl.setText("n/a" if cont is None or not link else
-                              ("<b style='color:#1e8449'>OK</b>" if cont
-                               else "<b style='color:#c0392b'>OPEN</b>"))
-        rec = st.get("rec")
-        self.rec_lbl.setText(f"<b style='color:#c0392b'>● {rec} ({st.get('rec_s', 0)} s)</b>"
-                             if rec else "off")
-        self.ign_lbl.setText("none (external system)" if mode == "external" else
-                             "<b style='color:#c0392b'>ENERGISED</b>" if st.get("ign") else "off")
+        set_text(self.cont_lbl, "n/a" if cont is None or not link else
+                 ("<b style='color:#1e8449'>OK</b>" if cont
+                  else "<b style='color:#c0392b'>OPEN</b>"))
+        rec = st.get("rec") if link else ""
+        rec_s = st.get("rec_s", 0)
         if st.get("daq_err"):
-            self.rec_lbl.setText(f"<b style='color:#c0392b'>DAQ ERROR: {st['daq_err']}</b>")
-        self.b_rec.setText("Stop recording" if rec else "Start recording")
+            set_text(self.rec_lbl, f"<b style='color:#c0392b'>DAQ ERROR: {st['daq_err']}</b>")
+        else:
+            set_text(self.rec_lbl, f"<b style='color:#c0392b'>● {rec} ({rec_s} s)</b>"
+                     if rec else "off")
+        set_text(self.ign_lbl, "none (external system)" if mode == "external" else
+                 "<b style='color:#c0392b'>ENERGISED</b>" if st.get("ign") else "off")
 
         safe = link and state == "SAFE"
-        self.b_arm.setEnabled(safe and (mode == "external" or self.chk_clear.isChecked()))
+        # ---- record toggle (normal mode)
+        if rec and state == "SAFE":
+            set_text(self.b_rec, f"■ STOP RECORDING    {rec_s:.0f} s")
+            style_button(self.b_rec, "#e74c3c")
+        elif rec:
+            set_text(self.b_rec, f"● RECORDING (test)    {rec_s:.0f} s")
+            style_button(self.b_rec, "#e74c3c", disabled_color="#c0392b")
+        else:
+            set_text(self.b_rec, "● START RECORDING")
+            style_button(self.b_rec, "#34495e")
+        self.b_rec.setEnabled(safe)
+
+        # ---- ARM, or START TEST / STOP RECORDING toggle (external mode)
+        if mode == "external":
+            if state == "WAITING":
+                set_text(self.b_arm, f"■ STOP RECORDING    {rec_s:.0f} s   [Esc]")
+                style_button(self.b_arm, "#e74c3c")
+                self.b_arm.setEnabled(link)
+            elif state == "POSTFIRE":
+                set_text(self.b_arm, f"● RECORDING AFTER IGNITION    {rec_s:.0f} s")
+                style_button(self.b_arm, "#e74c3c", disabled_color="#c0392b")
+                self.b_arm.setEnabled(False)
+            else:
+                set_text(self.b_arm, "▶ START TEST\n(record + wait for ignition)")
+                style_button(self.b_arm, "#d68910")
+                self.b_arm.setEnabled(safe and not rec)
+        else:
+            set_text(self.b_arm, "ARM")
+            style_button(self.b_arm, "#d68910")
+            self.b_arm.setEnabled(safe and self.chk_clear.isChecked())
         self.b_fire.setEnabled(link and state == "ARMED" and self.cl.arm_key is not None)
         self.b_tare.setEnabled(safe)
         stand_sensors = st.get("sensors", {})
@@ -401,13 +537,15 @@ class TestTab(QtWidgets.QWidget):
                 cb.blockSignals(True)
                 cb.setCurrentText(want)       # show what the stand actually uses
                 cb.blockSignals(False)
-        self.b_rec.setEnabled(link and state == "SAFE")
         self.b_dl.setEnabled(safe and not self.downloading)
         self.b_refresh.setEnabled(safe)
         if state in ("COUNTDOWN", "FIRING"):
             self.countdown_lbl.show()
-            self.countdown_lbl.setText(f"T - {st.get('countdown', 0):.1f}" if state == "COUNTDOWN"
-                                       else "IGNITION")
+            rem = self.caller.remaining(time.monotonic())
+            if rem is None:
+                rem = st.get("countdown", 0)
+            set_text(self.countdown_lbl, f"T - {max(0.0, rem):.1f}" if state == "COUNTDOWN"
+                     else "IGNITION")
         else:
             self.countdown_lbl.hide()
         # after every completed test, make the operator re-confirm the range
@@ -418,14 +556,8 @@ class TestTab(QtWidgets.QWidget):
             self._last_seen_run = last
 
         vals = st.get("vals") or []
-        self.vals.setText("\n".join(f"{c['name']:<12}{v:>10.2f} {c.get('unit', '')}"
-                                    for c, v in zip(self.chans, vals)))
-        if self.buf_t:
-            t = np.fromiter(self.buf_t, float)
-            for i, curve in self.curves.items():
-                y = np.fromiter(self.buf[i], float)
-                m = min(len(t), len(y))
-                curve.setData(t[-m:], y[-m:])
+        set_text(self.vals, "\n".join(f"{c['name']:<12}{v:>10.2f} {c.get('unit', '')}"
+                                      for c, v in zip(self.chans, vals)))
 
 
 # =================================================================== Analysis tab

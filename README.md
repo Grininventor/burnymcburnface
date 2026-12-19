@@ -370,10 +370,27 @@ Test procedure in the GUI:
 3. Connect the igniter and confirm continuity shows **OK**.
 4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
 5. Press **FIRE** and confirm. Watch the countdown; **Esc / ABORT** stops it.
+   A voice calls out "Armed", the countdown ("Ten … One"), "Ignition", "Abort" and
+   "Test complete". Untick **Voice announcements** to silence it.
 6. About 20 s after ignition (`post_fire_s`), the stand stops recording. The station
    then downloads the file and shows the analysis.
 7. **Before you approach the stand,** pull the arm key and wait the hang-fire time your
    range requires.
+
+Recording without firing (calibration, a check weight on the load cell): press the
+big **● START RECORDING** button, which turns red and becomes **■ STOP RECORDING**
+while recording. In external ignition mode, **▶ START TEST** becomes
+**■ STOP RECORDING** in the same way (Esc also stops it).
+
+Voice options under `[station]` in the config:
+```toml
+voice = true            # spoken countdown and announcements
+voice_name = ""         # macOS voice, e.g. "Samantha" or "Daniel" (list them: say -v '?')
+```
+On macOS the phrases are rendered once with the built-in voice and cached, so they
+start without delay. The countdown is timed from the stand's own countdown, corrected
+for radio latency, so "One" and "Ignition" line up with the real ignition to within
+about 0.1 s. On Windows and Linux, the system text-to-speech is used.
 
 Re-analyse any run later:
 ```bash

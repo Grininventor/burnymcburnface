@@ -61,6 +61,8 @@ DEFAULTS: dict = {
     "station": {
         "data_dir": "runs_station",
         "plot_window_s": 30,
+        "voice": True,            # spoken countdown and announcements
+        "voice_name": "",         # macOS voice for `say -v` (e.g. "Samantha"), "" = default
     },
     "analysis": {
         "thrust_channel": "thrust",
