@@ -17,10 +17,13 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from .analysis import analyze, plot as plot_analysis, summary_rows, write_report
+from .analysis import (analyze_meta, plot as plot_analysis, plot_burn_rate, summary_rows,
+                       write_report)
 from .config import load_config
 from .runfile import export_csv, load_run
 from .station_client import CommandError, StationClient
+from .summary import write_summary
+from .testinfo import TestInfoForm, spin
 from .voice import CountdownCaller, Voice
 
 STATE_COLORS = {
@@ -132,22 +135,9 @@ class TestTab(QtWidgets.QWidget):
         self.vals.setStyleSheet("font-family:monospace;font-size:13px")
         top.addWidget(self.vals)
 
-        # ---- motor info
-        box = QtWidgets.QGroupBox("Motor / test info (saved with the run)")
-        form = QtWidgets.QFormLayout(box)
-        self.f_motor = QtWidgets.QLineEdit("Motor-01")
-        self.f_prop = self._spin(0, 100000, 1, " g", 120)
-        self.f_total = self._spin(0, 200000, 1, " g", 0)
-        self.f_throat = self._spin(0, 500, 0.01, " mm", 0)
-        self.f_dia = self._spin(0, 500, 1, " mm", 0)
-        self.f_len = self._spin(0, 5000, 1, " mm", 0)
-        self.f_notes = QtWidgets.QLineEdit()
-        for k, w in [("Motor name", self.f_motor), ("Propellant mass", self.f_prop),
-                     ("Loaded motor mass", self.f_total), ("Throat diameter", self.f_throat),
-                     ("Motor diameter", self.f_dia), ("Motor length", self.f_len),
-                     ("Notes", self.f_notes)]:
-            form.addRow(k, w)
-        left.addWidget(box)
+        # ---- test info: static fire or BATES characterisation burn
+        self.info = TestInfoForm(require_choice=True)
+        left.addWidget(self.info)
 
         # ---- sensor selection (channels with more than one sensor in [sensors])
         self.sensor_boxes: dict[str, QtWidgets.QComboBox] = {}
@@ -316,21 +306,9 @@ class TestTab(QtWidgets.QWidget):
         self.voice_timer = QtCore.QTimer(self, interval=20, timeout=self.voice_tick)
         self.refresh()
 
-    @staticmethod
-    def _spin(lo, hi, step, suffix, val):
-        s = QtWidgets.QDoubleSpinBox()
-        s.setRange(lo, hi)
-        s.setSingleStep(step)
-        s.setDecimals(2 if step < 1 else 1)
-        s.setSuffix(suffix)
-        s.setValue(val)
-        return s
 
     def meta(self) -> dict:
-        return {"motor": self.f_motor.text(), "prop_mass_g": self.f_prop.value(),
-                "total_mass_g": self.f_total.value(), "throat_mm": self.f_throat.value(),
-                "diameter_mm": self.f_dia.value(), "length_mm": self.f_len.value(),
-                "notes": self.f_notes.text()}
+        return self.info.get_meta()
 
     def say(self, text: str) -> None:
         self.log.appendPlainText(time.strftime("%H:%M:%S ") + text)
@@ -375,10 +353,17 @@ class TestTab(QtWidgets.QWidget):
 
     def do_arm(self):
         meta = self.meta()
-        if not meta["prop_mass_g"]:
+        if not meta["test_type"]:
+            QtWidgets.QMessageBox.warning(
+                self, "Test type", "Choose the test type first (static fire or "
+                "characterisation burn) in the test info.")
+            return
+        probs = self.info.problems()
+        if probs:
             if QtWidgets.QMessageBox.question(
-                    self, "No propellant mass", "Propellant mass is 0 - Isp can't be "
-                    "computed. Arm anyway?") != QtWidgets.QMessageBox.StandardButton.Yes:
+                    self, "Test info", "The analysis will be incomplete:\n\n• "
+                    + "\n• ".join(probs) + "\n\nYou can still fill this in afterwards in the "
+                    "Analysis tab. Continue?") != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self.start_collecting()
         self.run_cmd("arm", lambda: self.cl.arm(meta))
@@ -710,46 +695,73 @@ class AnalysisTab(QtWidgets.QWidget):
         self.run = None
         self.res = None
         lay = QtWidgets.QHBoxLayout(self)
-        left = QtWidgets.QVBoxLayout()
-        lay.addLayout(left, 0)
+        lay.setContentsMargins(4, 4, 4, 4)
+        split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        lay.addWidget(split)
+        left_w = QtWidgets.QWidget()
+        left = QtWidgets.QVBoxLayout(left_w)
+        left.setContentsMargins(0, 0, 6, 0)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(left_w)
+        split.addWidget(scroll)
+
         b_open = QtWidgets.QPushButton("Open run (.npz / .csv)…")
         b_open.clicked.connect(self.open)
         left.addWidget(b_open)
         self.file_lbl = QtWidgets.QLabel("no file")
         self.file_lbl.setWordWrap(True)
         left.addWidget(self.file_lbl)
-        form = QtWidgets.QFormLayout()
-        self.prop = TestTab._spin(0, 100000, 1, " g", 0)
-        self.throat = TestTab._spin(0, 500, 0.01, " mm", 0)
-        self.thr = TestTab._spin(0.5, 50, 0.5, " %", cfg["analysis"]["burn_threshold_pct"])
-        self.smooth = TestTab._spin(0, 500, 1, " ms", cfg["analysis"]["smooth_ms"])
+
+        self.info = TestInfoForm("Test data (edit, then Analyse)")
+        left.addWidget(self.info)
+
+        obox = QtWidgets.QGroupBox("Analysis options")
+        form = QtWidgets.QFormLayout(obox)
+        self.thr = spin(0.5, 50, 0.5, " %", cfg["analysis"]["burn_threshold_pct"])
+        self.smooth = spin(0, 500, 1, " ms", cfg["analysis"]["smooth_ms"])
         self.thrust_ch = QtWidgets.QComboBox()
         self.press_ch = QtWidgets.QComboBox()
-        for k, w in [("Propellant mass", self.prop), ("Throat diameter", self.throat),
-                     ("Burn threshold", self.thr), ("Smoothing", self.smooth),
+        for k, w in [("Burn threshold", self.thr), ("Smoothing", self.smooth),
                      ("Thrust channel", self.thrust_ch), ("Pressure channel", self.press_ch)]:
             form.addRow(k, w)
-        left.addLayout(form)
-        b_an = QtWidgets.QPushButton("Analyse")
+        left.addWidget(obox)
+        b_an = big_button("Analyse", "#1f618d", 40)
         b_an.clicked.connect(self.analyse)
         left.addWidget(b_an)
         self.table = QtWidgets.QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Quantity", "Value"])
+        self.table.setHorizontalHeaderLabels(["Result", "Value"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().hide()
-        self.table.setMinimumWidth(340)
+        self.table.setMinimumHeight(260)
         left.addWidget(self.table, 1)
+        self.b_sum = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#117a65", 40)
+        self.b_sum.clicked.connect(self.save_summary)
+        left.addWidget(self.b_sum)
         row = QtWidgets.QHBoxLayout()
-        b_rep = QtWidgets.QPushButton("Save report (PNG, JSON, .eng, MD)")
+        b_rep = QtWidgets.QPushButton("Save data files (JSON, .eng, PNG)")
         b_rep.clicked.connect(self.save_report)
         b_csv = QtWidgets.QPushButton("Export CSV")
         b_csv.clicked.connect(self.save_csv)
         row.addWidget(b_rep)
         row.addWidget(b_csv)
         left.addLayout(row)
+        scroll.setMinimumWidth(left_w.minimumSizeHint().width()
+                               + scroll.verticalScrollBar().sizeHint().width() + 4)
+
+        self.plots = QtWidgets.QTabWidget()
         self.fig = Figure(figsize=(9, 6), layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
-        lay.addWidget(self.canvas, 1)
+        self.fig_br = Figure(figsize=(9, 6), layout="constrained")
+        self.canvas_br = FigureCanvasQTAgg(self.fig_br)
+        self.plots.addTab(self.canvas, "Thrust and pressure")
+        self.plots.addTab(self.canvas_br, "Burn rate")
+        self.plots.setTabVisible(1, False)
+        split.addWidget(self.plots)
+        split.setStretchFactor(1, 1)
+        split.setCollapsible(1, False)
 
     def open(self):
         p, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -764,9 +776,8 @@ class AnalysisTab(QtWidgets.QWidget):
             QtWidgets.QMessageBox.critical(self, "Open", str(e))
             return
         meta = self.run.get("meta", {})
-        self.file_lbl.setText(f"{Path(path).name}\n{meta.get('motor', '')}  {meta.get('notes', '')}")
-        self.prop.setValue(float(meta.get("prop_mass_g") or self.prop.value()))
-        self.throat.setValue(float(meta.get("throat_mm") or self.throat.value()))
+        self.file_lbl.setText(f"<b>{Path(path).name}</b>")
+        self.info.set_meta(dict({"test_type": "static"}, **meta))
         names = [c["name"] for c in self.run["channels"]]
         for combo, want in ((self.thrust_ch, self.cfg["analysis"]["thrust_channel"]),
                             (self.press_ch, self.cfg["analysis"]["pressure_channel"])):
@@ -781,11 +792,15 @@ class AnalysisTab(QtWidgets.QWidget):
     def analyse(self):
         if not self.run:
             return
+        a = self.cfg["analysis"]
         try:
-            self.res = analyze(
-                self.run, self.prop.value() / 1000 or None, self.throat.value() or None,
-                self.thrust_ch.currentText(), self.press_ch.currentText(),
-                self.thr.value(), self.smooth.value())
+            self.res = analyze_meta(
+                self.run, self.info.get_meta(),
+                thrust_channel=self.thrust_ch.currentText(),
+                pressure_channel=self.press_ch.currentText(),
+                threshold_pct=self.thr.value(), smooth_ms=self.smooth.value(),
+                gamma=float(a.get("gamma", 1.2)),
+                pressure_gauge=bool(a.get("pressure_gauge", True)))
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Analysis", str(e))
             return
@@ -797,6 +812,34 @@ class AnalysisTab(QtWidgets.QWidget):
         self.table.resizeColumnsToContents()
         plot_analysis(self.res, self.run, fig=self.fig)
         self.canvas.draw()
+        bates = self.res.get("test_type") == "bates"
+        self.plots.setTabVisible(1, bates)
+        if bates:
+            plot_burn_rate(self.res, self.fig_br)
+            self.canvas_br.draw()
+
+    def save_summary(self):
+        if not self.res:
+            return
+        stem = Path(self.run["path"]).stem
+        start = str(Path(self.run["path"]).with_name(f"{stem}_summary.pdf"))
+        p, flt = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save summary", start,
+            "PDF (*.pdf);;LaTeX (*.tex);;Markdown (*.md)")
+        if not p:
+            return
+        path = Path(p)
+        want = {"PDF": ".pdf", "LaTeX": ".tex", "Markdown": ".md"}.get(flt.split(" ")[0], ".pdf")
+        if path.suffix.lower() not in (".pdf", ".tex", ".md"):
+            path = path.with_suffix(want)
+        try:
+            files = write_summary(self.run, self.res, path)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "Save summary", str(e))
+            return
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(files[0].parent)))
+        QtWidgets.QMessageBox.information(self, "Summary", "Saved:\n" +
+                                          "\n".join(str(f) for f in files))
 
     def save_report(self):
         if self.res:

@@ -367,7 +367,12 @@ python -m staticfire.station --config config.toml          # at the station
 Test procedure in the GUI:
 1. Check that the radio shows OK. Under **Sensors fitted**, pick the load cell and
    pressure transducer on the stand. With the motor not loaded, press **Tare sensors**.
-2. Fill in the motor info, especially propellant mass and throat Ø.
+2. Choose the **test type** (ARM refuses until you do) and fill in the test info:
+   - **Static fire**: motor name, propellant mass, throat Ø, exit Ø.
+   - **Characterisation burn (BATES)**: test name, propellant, grain OD, core ID,
+     grain length, number of grains, throat Ø, exit Ø, and the propellant mass. If you
+     weighed the grains with their liner, tick **incl. liner** and enter the liner
+     mass: it is subtracted.
 3. Connect the igniter and confirm continuity shows **OK**.
 4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
 5. Hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held,
@@ -410,9 +415,36 @@ start without delay. The countdown is timed from the stand's own countdown, corr
 for radio latency, so "One" and "Ignition" line up with the real ignition to within
 about 0.1 s. On Windows and Linux, the system text-to-speech is used.
 
+### Test types and results
+
+Both types give total impulse, Isp, thrust and pressure figures, c* and the measured Cf.
+With the exit Ø: expansion ratio, ideal Cf (`gamma` under `[analysis]`) and nozzle
+efficiency.
+
+A **characterisation burn** (BATES grains: inhibited outside, burning on the core and
+both ends) also gives:
+- propellant density (from the mass and grain volume: a check on the casting),
+- web thickness and Kn (initial, maximum, final),
+- average burn rate = web ÷ burn time, at the average chamber pressure,
+- the burn rate law **r = a·Pⁿ** from the pressure trace (pressure-integral method): with
+  a constant c*, the propellant burnt so far follows the pressure integral. The BATES
+  geometry turns that into web regression, so burn rate against pressure through the
+  burn, fitted over the middle 10–90 % (not the start and tail-off). Shown on the
+  **Burn rate** tab. Chamber pressure is taken as absolute (gauge + 1 atm, set
+  `pressure_gauge = false` for absolute transducers).
+
+One burn only spans a narrow pressure range, so treat its n as indicative. Combine
+burns at different Kn (other throat diameters) for a reliable law.
+
+**Save summary…** in the Analysis tab writes the test data, the results and the plots as:
+- **PDF**: one file.
+- **LaTeX**: a folder with the `.tex` and its figures (compile with `pdflatex`).
+- **Markdown**: a folder with the `.md` and PNG figures.
+
 Re-analyse any run later:
 ```bash
 python -m staticfire.analysis runs_station/run_20261219_110851.npz --prop-g 120 --throat-mm 8
+python -m staticfire.analysis runs_station/run_xxx.npz --bates 50 20 80 2 --summary out.pdf
 python -m staticfire.station --config config.toml --analyse runs_station/run_xxx.npz
 ```
 

@@ -154,3 +154,5 @@ thrust_channel     = "thrust"
 pressure_channel   = "pressure"
 burn_threshold_pct = 5.0
 smooth_ms          = 0
+gamma              = 1.2      # exhaust gamma, for the ideal Cf and nozzle efficiency
+pressure_gauge     = true     # pressure transducers read gauge (burn rate uses absolute)

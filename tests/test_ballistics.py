@@ -1,0 +1,155 @@
+import math
+
+import numpy as np
+import pytest
+
+from staticfire.analysis import analyze_meta
+from staticfire.ballistics import P_ATM, Bates, exit_mach, ideal_cf
+
+
+def synthetic_bates_run(a_mm=5.0, n=0.35, od=50.0, idd=20.0, ln=80.0, grains=2,
+                        throat=11.0, rho=1.80, cstar=900.0, gamma=1.2, fs=1000.0,
+                        noise_bar=0.05):
+    """A BATES burn with a known burn-rate law r = a Pc^n (Pc absolute,
+    MPa -> mm/s), simulated with the chamber mass balance
+        dm/dt = rho Ab r - Pc At / c*,   Pc = m R T / Vfree
+    (so it has a real pressure rise and blowdown), as a run dict like the
+    recorder writes."""
+    g = Bates(od, idd, ln, grains)
+    at = math.pi * (throat / 2000) ** 2
+    a_si = a_mm / 1000 / (1e6 ** n)
+    big_g = math.sqrt(gamma) * (2 / (gamma + 1)) ** ((gamma + 1) / (2 * (gamma - 1)))
+    rt = (cstar * big_g) ** 2                         # R T of the gas
+    v_case = math.pi / 4 * (od / 1000) ** 2 * (grains * ln / 1000) * 1.05
+    sub = 10
+    dt = 1 / fs / sub
+    t_ign = 1.0
+    x, m_gas, t, t_out = 0.0, 0.0, 0.0, None
+    ts, ps = [], []
+    k = 0
+    while t_out is None or t < t_out + 0.5:
+        vfree = v_case - float(g.volume(x))
+        if t < 0.02:                                   # igniter charge fills the case
+            m_gas += 0.5e6 * vfree / rt * dt / 0.02
+        pg = m_gas * rt / vfree                        # gauge pressure
+        pc = P_ATM + pg
+        if x < g.web:
+            r = a_si * pc ** n
+            m_gas += rho * 1000 * float(g.burn_area(x)) * r * dt
+            x = min(g.web, x + r * dt)
+        elif t_out is None:
+            t_out = t
+        # choked outflow follows absolute pressure; fades out as it unchokes
+        m_gas = max(0.0, m_gas - pc * at / cstar * min(1.0, pg / 0.9e5) * dt)
+        if k % sub == 0:
+            ts.append(t); ps.append(pc)
+        t += dt
+        k += 1
+    t_burn = np.array(ts) + t_ign
+    p_abs = np.array(ps)
+    pre = np.arange(0, t_ign, 1 / fs)
+    tt = np.concatenate([pre, t_burn])
+    p_g = np.concatenate([np.zeros(pre.size), p_abs - P_ATM])
+    rng = np.random.default_rng(1)
+    p_bar = p_g / 1e5 + rng.normal(0, noise_bar, tt.size)
+    thrust = 1.5 * np.clip(p_g, 0, None) * at + rng.normal(0, 0.5, tt.size)
+    mass_g = rho * g.v0 * 1e6
+    run = {"t": tt, "eng": np.column_stack([thrust, p_bar]),
+           "channels": [{"name": "thrust", "unit": "N", "tare": True},
+                        {"name": "pressure", "unit": "bar", "tare": True}],
+           "events": [{"event": "ignition", "t": t_ign - 0.05}], "path": "synthetic.npz",
+           "meta": {"test_type": "bates", "motor": "KNSB-test", "propellant": "KNSB",
+                    "grain_od_mm": od, "grain_id_mm": idd, "grain_len_mm": ln,
+                    "n_grains": grains, "prop_mass_g": mass_g, "throat_mm": throat,
+                    "exit_mm": throat * 2}}
+    return run, t_out, mass_g
+
+
+def test_recovers_known_burn_rate_law():
+    run, t_burn, mass = synthetic_bates_run()
+    res = analyze_meta(run)
+    assert res["a_mm_s_mpa"] == pytest.approx(5.0, rel=0.05)
+    assert res["n"] == pytest.approx(0.35, abs=0.03)
+    assert res["fit_r2"] > 0.95
+    assert res["density_g_cm3"] == pytest.approx(1.80, rel=1e-6)
+    assert res["web_mm"] == pytest.approx(15.0)
+    # average point: web / burn time
+    assert res["burn_rate_avg_mm_s"] == pytest.approx(15.0 / t_burn, rel=0.05)
+    assert res["kn_initial"] < res["kn_max"]
+
+
+def test_static_fire_type_has_no_grain_results():
+    run, _, _ = synthetic_bates_run()
+    run["meta"]["test_type"] = "static"
+    res = analyze_meta(run)
+    assert "a_mm_s_mpa" not in res and "density_g_cm3" not in res
+    assert res["expansion_ratio"] == pytest.approx(4.0)
+
+
+def test_nozzle_maths():
+    assert exit_mach(1.0, 1.2) == 1.0
+    # textbook: eps = 4, gamma 1.2 -> M ~ 2.6 (compare area_ratio inverse)
+    m = exit_mach(4.0, 1.2)
+    assert 2.4 < m < 2.8
+    cf = ideal_cf(4.0, 5e6, 1.2)["cf"]
+    assert 1.4 < cf < 1.65
+    # synthetic run was built with Cf = 1.5
+    run, _, _ = synthetic_bates_run()
+    res = analyze_meta(run)
+    assert res["cf_avg"] == pytest.approx(1.5, rel=0.03)
+    assert 85 < res["nozzle_efficiency_pct"] < 110
+
+
+def test_bates_geometry():
+    g = Bates(50, 20, 80, 2)
+    assert g.web == pytest.approx(0.015)
+    assert g.v0 == pytest.approx(2 * math.pi / 4 * (0.05 ** 2 - 0.02 ** 2) * 0.08)
+    assert g.volume(g.web) == pytest.approx(0.0, abs=1e-12)
+    x = g.x_from_burnt_fraction(np.array([0.0, 1.0]))
+    assert x[0] == pytest.approx(0) and x[1] == pytest.approx(g.web)
+    with pytest.raises(ValueError):
+        Bates(20, 30, 80)
+
+
+def test_summary_formats(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    from staticfire.summary import tex_escape, write_summary
+    run, _, _ = synthetic_bates_run()
+    run["path"] = str(tmp_path / "run_20261219_150000.npz")
+    run["meta"].update(notes="50% cast & 2_grains #7")
+    res = analyze_meta(run)
+    pdf = write_summary(run, res, tmp_path / "s.pdf")
+    assert pdf[0].read_bytes()[:4] == b"%PDF"
+    tex = write_summary(run, res, tmp_path / "s.tex")
+    assert tex[0] == tmp_path / "s" / "s.tex"            # own folder, with its figures
+    body = tex[0].read_text()
+    assert r"50\% cast \& 2\_grains \#7" in body and "s_burnrate.pdf" in body
+    assert all(f.exists() for f in tex)
+    md = write_summary(run, res, tmp_path / "s.md")
+    text = md[0].read_text()
+    assert "## Test data" in text and "Burn rate law" in text and "s_curve.png" in text
+    assert tex_escape("a·Pⁿ, mm/s·MPa⁻ⁿ, γ") == r"a$\cdot$P$^n$, mm/s$\cdot$MPa$^{-n}$, $\gamma$"
+    with pytest.raises(ValueError):
+        write_summary(run, res, tmp_path / "s.docx")
+
+
+def test_liner_mass_is_subtracted_in_the_form():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6 import QtWidgets
+    from staticfire.testinfo import TestInfoForm
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    f = TestInfoForm(require_choice=True)
+    assert f.problems() == ["choose the test type"]
+    f.type.setCurrentIndex(f.type.findData("bates"))
+    f.weighed.setValue(512.4)
+    assert f.prop_mass_g() == pytest.approx(512.4)
+    f.liner_inc.setChecked(True)
+    f.liner.setValue(31.2)
+    m = f.get_meta()
+    assert m["prop_mass_g"] == pytest.approx(481.2) and m["liner_g"] == 31.2
+    g = TestInfoForm()
+    g.set_meta(m)
+    assert g.get_meta() == m
+    assert app is not None

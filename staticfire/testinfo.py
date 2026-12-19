@@ -1,0 +1,177 @@
+"""The test-information form (test type, motor or BATES grain data, nozzle),
+shared by the Test tab (saved with the run) and the Analysis tab."""
+from __future__ import annotations
+
+from PyQt6 import QtCore, QtWidgets
+
+from .analysis import TEST_TYPES
+
+
+def spin(lo, hi, step, suffix, val, decimals=None) -> QtWidgets.QDoubleSpinBox:
+    s = QtWidgets.QDoubleSpinBox()
+    s.setRange(lo, hi)
+    s.setSingleStep(step)
+    s.setDecimals(decimals if decimals is not None else (2 if step < 1 else 1))
+    s.setSuffix(suffix)
+    s.setValue(val)
+    s.setKeyboardTracking(False)
+    return s
+
+
+class TestInfoForm(QtWidgets.QGroupBox):
+    changed = QtCore.pyqtSignal()
+
+    def __init__(self, title="Test info (saved with the run)", require_choice=False,
+                 parent=None):
+        super().__init__(title, parent)
+        f = self.form = QtWidgets.QFormLayout(self)
+        self.type = QtWidgets.QComboBox()
+        if require_choice:                  # the operator must pick the test type
+            self.type.addItem("— choose the test type —", "")
+        for k, v in TEST_TYPES.items():
+            self.type.addItem(v, k)
+        self.name = QtWidgets.QLineEdit("Motor-01")
+        self.propellant = QtWidgets.QLineEdit()
+        self.propellant.setPlaceholderText("e.g. KNSB 65/35")
+        # static fire
+        self.prop = spin(0, 1e6, 1, " g", 0)
+        # BATES
+        self.od = spin(0, 1000, 0.1, " mm", 0)
+        self.idd = spin(0, 1000, 0.1, " mm", 0)
+        self.length = spin(0, 5000, 0.5, " mm", 0)
+        self.n = QtWidgets.QSpinBox()
+        self.n.setRange(1, 20)
+        self.weighed = spin(0, 1e6, 0.1, " g", 0)
+        self.liner_inc = QtWidgets.QCheckBox("incl. liner")
+        self.liner_inc.setToolTip("The weighed mass includes the liner / inhibitor; "
+                                  "enter the liner mass to subtract it")
+        self.liner = spin(0, 1e5, 0.1, " g", 0)
+        self.net_lbl = QtWidgets.QLabel()
+        self.net_lbl.setStyleSheet("font-weight:bold")
+        # nozzle
+        self.throat = spin(0, 500, 0.01, " mm", 0)
+        self.exit = spin(0, 1000, 0.01, " mm", 0)
+        self.notes = QtWidgets.QLineEdit()
+
+        self.mass_row = QtWidgets.QWidget()
+        h = QtWidgets.QHBoxLayout(self.mass_row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(self.weighed, 1)
+        h.addWidget(self.liner_inc)
+
+        rows = [("Test type", self.type), ("Name", self.name), ("Propellant", self.propellant),
+                ("Propellant mass", self.prop),
+                ("Grain OD", self.od), ("Core ID", self.idd), ("Grain length", self.length),
+                ("Number of grains", self.n),
+                ("Propellant mass", self.mass_row), ("Liner mass", self.liner),
+                ("Net propellant", self.net_lbl),
+                ("Throat diameter", self.throat), ("Exit diameter", self.exit),
+                ("Notes", self.notes)]
+        for k, w in rows:
+            f.addRow(k, w)
+        self._static_only = [self.prop]
+        self._bates_only = [self.propellant, self.od, self.idd, self.length, self.n,
+                            self.mass_row, self.liner, self.net_lbl]
+
+        self.type.currentIndexChanged.connect(self._update)
+        self.liner_inc.toggled.connect(self._update)
+        for w in (self.prop, self.od, self.idd, self.length, self.weighed, self.liner,
+                  self.throat, self.exit):
+            w.valueChanged.connect(self._update)
+        self.n.valueChanged.connect(self._update)
+        for w in (self.name, self.propellant, self.notes):
+            w.textChanged.connect(lambda *_: self.changed.emit())
+        # size for the widest layout (all rows), before rows get hidden
+        self.setMinimumWidth(self.sizeHint().width())
+        self._update()
+
+    # ------------------------------------------------------------
+    def test_type(self) -> str:
+        return self.type.currentData()
+
+    def prop_mass_g(self) -> float:
+        if self.test_type() == "bates":
+            return max(0.0, self.weighed.value() -
+                       (self.liner.value() if self.liner_inc.isChecked() else 0.0))
+        return self.prop.value()
+
+    def problems(self) -> list[str]:
+        """What is missing or wrong (shown before arming; not blocking)."""
+        if not self.test_type():
+            return ["choose the test type"]
+        out = []
+        if not self.prop_mass_g():
+            out.append("propellant mass is 0: no Isp" +
+                       (", density or c*" if self.test_type() == "bates" else ""))
+        if not self.throat.value():
+            out.append("throat diameter is 0: no c*, Cf" +
+                       (" or Kn" if self.test_type() == "bates" else ""))
+        if self.exit.value() and self.exit.value() <= self.throat.value():
+            out.append("exit diameter should be larger than the throat")
+        if self.test_type() == "bates":
+            if not (self.od.value() > self.idd.value() > 0 and self.length.value() > 0):
+                out.append("grain OD, core ID and length are needed for the burn rate")
+            if self.liner_inc.isChecked() and self.liner.value() >= self.weighed.value() > 0:
+                out.append("liner mass is not less than the weighed mass")
+        return out
+
+    def _update(self, *_):
+        chosen = bool(self.test_type())
+        bates = self.test_type() == "bates"
+        for w in (self.name, self.throat, self.exit, self.notes):
+            self.form.setRowVisible(w, chosen)
+        set_style = "" if chosen else "QComboBox{background:#fdebd0;font-weight:bold}"
+        self.type.setStyleSheet(set_style)
+        for w in self._static_only:
+            self.form.setRowVisible(w, chosen and not bates)
+        for w in self._bates_only:
+            self.form.setRowVisible(w, bates)
+        self.form.setRowVisible(self.liner, bates and self.liner_inc.isChecked())
+        self.form.setRowVisible(self.net_lbl, bates and self.liner_inc.isChecked())
+        self.form.labelForField(self.name).setText("Test name" if bates else "Motor name")
+        self.form.labelForField(self.mass_row).setText(
+            "Weighed mass" if self.liner_inc.isChecked() else "Propellant mass")
+        self.net_lbl.setText(f"{self.prop_mass_g():.2f} g")
+        self.changed.emit()
+
+    # ------------------------------------------------------------
+    def get_meta(self) -> dict:
+        m = {"test_type": self.test_type(), "motor": self.name.text().strip(),
+             "prop_mass_g": round(self.prop_mass_g(), 3),
+             "throat_mm": self.throat.value(), "exit_mm": self.exit.value(),
+             "notes": self.notes.text()}
+        if self.test_type() == "bates":
+            m.update(propellant=self.propellant.text().strip(),
+                     grain_od_mm=self.od.value(), grain_id_mm=self.idd.value(),
+                     grain_len_mm=self.length.value(), n_grains=self.n.value(),
+                     weighed_g=self.weighed.value(),
+                     liner_included=self.liner_inc.isChecked(),
+                     liner_g=self.liner.value() if self.liner_inc.isChecked() else 0.0)
+        return m
+
+    def set_meta(self, m: dict) -> None:
+        """Fill the form from a run's metadata (missing keys keep their value)."""
+        self.blockSignals(True)
+        i = self.type.findData(m.get("test_type", "static"))
+        self.type.setCurrentIndex(max(0, i))
+        if m.get("motor"):
+            self.name.setText(m["motor"])
+        for key, w in (("propellant", self.propellant), ("notes", self.notes)):
+            if key in m:
+                w.setText(str(m[key] or ""))
+        for key, w in (("throat_mm", self.throat), ("exit_mm", self.exit),
+                       ("grain_od_mm", self.od), ("grain_id_mm", self.idd),
+                       ("grain_len_mm", self.length)):
+            if m.get(key) is not None:
+                w.setValue(float(m[key]))
+        if m.get("n_grains"):
+            self.n.setValue(int(m["n_grains"]))
+        if m.get("test_type") == "bates":
+            self.liner_inc.setChecked(bool(m.get("liner_included")))
+            self.liner.setValue(float(m.get("liner_g") or 0))
+            w = m.get("weighed_g")
+            self.weighed.setValue(float(w if w is not None else m.get("prop_mass_g") or 0))
+        elif m.get("prop_mass_g") is not None:
+            self.prop.setValue(float(m["prop_mass_g"]))
+        self.blockSignals(False)
+        self._update()
