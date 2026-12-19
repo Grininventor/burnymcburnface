@@ -441,6 +441,27 @@ burns at different Kn (other throat diameters) for a reliable law.
 - **LaTeX**: a folder with the `.tex` and its figures (compile with `pdflatex`).
 - **Markdown**: a folder with the `.md` and PNG figures.
 
+### Combining burns into one burn rate law
+
+**Combine characterisation burns…** in the Analysis tab: add the runs of one propellant
+at different Kn (throat diameters), untick any to leave out, and optionally fit only a
+pressure range (for propellants whose exponent changes with pressure, e.g. one law
+per range). It shows:
+- the **average-point fit**: one point per burn (average Pc, web ÷ burn time), the
+  classic method, with the uncertainty of n from 3 burns on;
+- the **full-curve fit**: every burn's pressure-integral curve together (each burn
+  weighted equally);
+- a table of the burns (throat, Kn, pressures, burn rates, a and n per burn, density,
+  c*) and the plot, with a warning if propellant names differ.
+
+**Save summary…** writes it as PDF, LaTeX or Markdown. Command line:
+```bash
+python -m staticfire.burnrate runs_station/run_a.npz runs_station/run_b.npz runs_station/run_c.npz --summary knsb.pdf
+```
+If a run was recorded with missing or wrong grain data, open it in the Analysis tab,
+correct it and click **Save the test data above into the run file** (the measured data
+are not touched).
+
 Re-analyse any run later:
 ```bash
 python -m staticfire.analysis runs_station/run_20261219_110851.npz --prop-g 120 --throat-mm 8

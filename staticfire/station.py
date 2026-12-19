@@ -20,7 +20,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from .analysis import (analyze_meta, plot as plot_analysis, plot_burn_rate, summary_rows,
                        write_report)
 from .config import load_config
-from .runfile import export_csv, load_run
+from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
 from .testinfo import TestInfoForm, spin
@@ -748,6 +748,14 @@ class AnalysisTab(QtWidgets.QWidget):
         row.addWidget(b_rep)
         row.addWidget(b_csv)
         left.addLayout(row)
+        self.b_meta = QtWidgets.QPushButton("Save the test data above into the run file")
+        self.b_meta.setToolTip("Store corrected motor / grain / nozzle data in the .npz, so "
+                               "it is used next time (and by Combine burns)")
+        self.b_meta.clicked.connect(self.save_meta)
+        left.addWidget(self.b_meta)
+        b_comb = QtWidgets.QPushButton("Combine characterisation burns…  (burn rate law)")
+        b_comb.clicked.connect(self.combine)
+        left.addWidget(b_comb)
         scroll.setMinimumWidth(left_w.minimumSizeHint().width()
                                + scroll.verticalScrollBar().sizeHint().width() + 4)
 
@@ -818,6 +826,27 @@ class AnalysisTab(QtWidgets.QWidget):
             plot_burn_rate(self.res, self.fig_br)
             self.canvas_br.draw()
 
+    def save_meta(self):
+        if not self.run:
+            return
+        meta = self.info.get_meta()
+        if not meta.get("test_type"):
+            return
+        try:
+            self.run["meta"] = update_meta(self.run["path"], meta)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "Save test data", str(e))
+            return
+        QtWidgets.QMessageBox.information(self, "Save test data",
+                                          f"Saved into {Path(self.run['path']).name}")
+
+    def combine(self):
+        first = None
+        if self.res and self.res.get("test_type") == "bates":
+            first = self.run["path"]
+        self._combine = CombineDialog(self.cfg, self, first)   # non-modal: keep a reference
+        self._combine.show()
+
     def save_summary(self):
         if not self.res:
             return
@@ -853,6 +882,173 @@ class AnalysisTab(QtWidgets.QWidget):
                 p = p.with_name(p.stem + "_export.csv")
             export_csv(self.run, p)
             QtWidgets.QMessageBox.information(self, "CSV", f"Saved {p}")
+
+
+class CombineDialog(QtWidgets.QDialog):
+    """Combine several BATES characterisation burns into one burn rate law."""
+
+    def __init__(self, cfg: dict, parent=None, first: str | None = None):
+        super().__init__(parent)
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+        from matplotlib.figure import Figure
+        self.setWindowTitle("Combine characterisation burns")
+        self.resize(1250, 760)
+        self.cfg = cfg
+        self.results: dict[str, dict] = {}       # path -> analysis
+        self.comb = None
+        lay = QtWidgets.QHBoxLayout(self)
+        left = QtWidgets.QVBoxLayout()
+        lay.addLayout(left, 0)
+        left.addWidget(QtWidgets.QLabel(
+            "Characterisation burns of one propellant at different Kn\n"
+            "(throat diameters). Untick a burn to leave it out."))
+        self.list = QtWidgets.QListWidget()
+        self.list.setMinimumWidth(380)
+        left.addWidget(self.list, 1)
+        row = QtWidgets.QHBoxLayout()
+        b_add = QtWidgets.QPushButton("Add runs…")
+        b_rm = QtWidgets.QPushButton("Remove")
+        row.addWidget(b_add)
+        row.addWidget(b_rm)
+        left.addLayout(row)
+        form = QtWidgets.QFormLayout()
+        self.pmin = spin(0, 100, 0.1, " MPa", 0)
+        self.pmax = spin(0, 100, 0.1, " MPa", 0)
+        self.pmin.setSpecialValueText("no limit")
+        self.pmax.setSpecialValueText("no limit")
+        form.addRow("Fit from (abs)", self.pmin)
+        form.addRow("Fit up to (abs)", self.pmax)
+        left.addLayout(form)
+        self.summary = QtWidgets.QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        left.addWidget(self.summary)
+        self.b_save = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#117a65", 40)
+        left.addWidget(self.b_save)
+
+        right = QtWidgets.QVBoxLayout()
+        lay.addLayout(right, 1)
+        self.fig = Figure(figsize=(8, 5), layout="constrained")
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        right.addWidget(self.canvas, 3)
+        self.table = QtWidgets.QTableWidget(0, 0)
+        self.table.verticalHeader().hide()
+        right.addWidget(self.table, 1)
+
+        b_add.clicked.connect(self.add_dialog)
+        b_rm.clicked.connect(self.remove)
+        self.list.itemChanged.connect(lambda *_: self.refit())
+        self.pmin.valueChanged.connect(self.refit)
+        self.pmax.valueChanged.connect(self.refit)
+        self.b_save.clicked.connect(self.save)
+        if first:
+            self.add([first])
+        self.refit()
+
+    def add_dialog(self):
+        ps, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, "Add characterisation runs", self.cfg["station"]["data_dir"],
+            "Runs (*.npz *.csv)")
+        if ps:
+            self.add(ps)
+
+    def add(self, paths):
+        a = self.cfg["analysis"]
+        bad = []
+        for p in paths:
+            if p in self.results:
+                continue
+            try:
+                res = analyze_meta(load_run(p), thrust_channel=a["thrust_channel"],
+                                   pressure_channel=a["pressure_channel"],
+                                   threshold_pct=a["burn_threshold_pct"],
+                                   smooth_ms=a["smooth_ms"], gamma=float(a.get("gamma", 1.2)),
+                                   pressure_gauge=bool(a.get("pressure_gauge", True)))
+            except Exception as e:
+                bad.append(f"{Path(p).name}: {e}")
+                continue
+            if res.get("test_type") != "bates" or not res.get("p_avg_abs_mpa"):
+                bad.append(f"{Path(p).name}: not a characterisation burn with chamber "
+                           "pressure (open it in the Analysis tab, set the test type "
+                           "and grain, then 'Save the test data into the run file')")
+                continue
+            self.results[p] = res
+            m = res.get("meta", {})
+            it = QtWidgets.QListWidgetItem(
+                f"{res.get('motor') or Path(p).stem}   {m.get('propellant', '')}   "
+                f"Ø{m.get('throat_mm', 0):.2f} mm   {res['p_avg_abs_mpa']:.2f} MPa")
+            it.setData(QtCore.Qt.ItemDataRole.UserRole, p)
+            it.setFlags(it.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(QtCore.Qt.CheckState.Checked)
+            self.list.blockSignals(True)
+            self.list.addItem(it)
+            self.list.blockSignals(False)
+        if bad:
+            QtWidgets.QMessageBox.warning(self, "Not added", "\n\n".join(bad))
+        self.refit()
+
+    def remove(self):
+        for it in self.list.selectedItems():
+            self.results.pop(it.data(QtCore.Qt.ItemDataRole.UserRole), None)
+            self.list.takeItem(self.list.row(it))
+        self.refit()
+
+    def refit(self):
+        from .burnrate import burn_table, combine, plot as plot_combined, summary_rows as rows
+        use = [self.results[self.list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)]
+               for i in range(self.list.count())
+               if self.list.item(i).checkState() == QtCore.Qt.CheckState.Checked]
+        self.comb = None
+        self.b_save.setEnabled(False)
+        self.fig.clear()
+        if not use:
+            self.summary.setText("Add two or more characterisation burns.")
+            self.table.setRowCount(0)
+            self.canvas.draw()
+            return
+        try:
+            self.comb = combine(use, self.pmin.value() or None, self.pmax.value() or None)
+        except Exception as e:
+            self.summary.setText(f"<b>{e}</b>")
+            self.canvas.draw()
+            return
+        c = self.comb
+        html = "<table>" + "".join(f"<tr><td>{k}&nbsp;&nbsp;</td><td><b>{v}</b></td></tr>"
+                                   for k, v in rows(c)) + "</table>"
+        html += "".join(f"<p style='color:#a04000'>{w}</p>" for w in c["warnings"])
+        self.summary.setText(html)
+        head, body = burn_table(c)
+        self.table.setColumnCount(len(head))
+        self.table.setHorizontalHeaderLabels(head)
+        self.table.setRowCount(len(body))
+        for i, r in enumerate(body):
+            for j, v in enumerate(r):
+                self.table.setItem(i, j, QtWidgets.QTableWidgetItem(v))
+        self.table.resizeColumnsToContents()
+        plot_combined(c, self.fig)
+        self.canvas.draw()
+        self.b_save.setEnabled(True)
+
+    def save(self):
+        from .burnrate import write_combined
+        if not self.comb:
+            return
+        name = (self.comb["propellant"] or "propellant").split(",")[0].strip().replace(" ", "_")
+        start = str(Path(self.cfg["station"]["data_dir"]) / f"burnrate_{name}.pdf")
+        p, flt = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save burn rate summary", start, "PDF (*.pdf);;LaTeX (*.tex);;Markdown (*.md)")
+        if not p:
+            return
+        path = Path(p)
+        if path.suffix.lower() not in (".pdf", ".tex", ".md"):
+            path = path.with_suffix({"PDF": ".pdf", "LaTeX": ".tex",
+                                     "Markdown": ".md"}.get(flt.split(" ")[0], ".pdf"))
+        try:
+            files = write_combined(self.comb, path)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "Save", str(e))
+            return
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(files[0].parent)))
 
 
 # =================================================================== main window

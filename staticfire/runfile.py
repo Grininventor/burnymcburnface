@@ -23,6 +23,21 @@ def save_run(path: Path, t: np.ndarray, volts: np.ndarray, chans: list[dict],
     return path
 
 
+def update_meta(path: str | Path, meta: dict) -> dict:
+    """Store corrected test data (motor / grain / nozzle) in a .npz run,
+    keeping the data untouched. Returns the new metadata."""
+    path = Path(path)
+    if path.suffix != ".npz":
+        raise ValueError("test data can only be saved into .npz runs")
+    with np.load(path, allow_pickle=False) as z:
+        t, volts = z["t"], z["volts"]
+        chans, events = json.loads(str(z["channels"])), json.loads(str(z["events"]))
+        old = json.loads(str(z["meta"]))
+    new = dict(old, **meta)
+    save_run(path, t, volts, chans, new, events)      # atomic (temp file + rename)
+    return new
+
+
 def load_run(path: str | Path) -> dict:
     path = Path(path)
     if path.suffix == ".csv":

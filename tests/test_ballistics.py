@@ -126,6 +126,12 @@ def test_summary_formats(tmp_path):
     body = tex[0].read_text()
     assert r"50\% cast \& 2\_grains \#7" in body and "s_burnrate.pdf" in body
     assert all(f.exists() for f in tex)
+    import shutil
+    import subprocess
+    if shutil.which("pdflatex"):
+        r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
+                            tex[0].name], cwd=tex[0].parent, capture_output=True, timeout=120)
+        assert r.returncode == 0, r.stdout[-800:]
     md = write_summary(run, res, tmp_path / "s.md")
     text = md[0].read_text()
     assert "## Test data" in text and "Burn rate law" in text and "s_curve.png" in text
@@ -153,3 +159,72 @@ def test_liner_mass_is_subtracted_in_the_form():
     g.set_meta(m)
     assert g.get_meta() == m
     assert app is not None
+
+
+def _burns(throats=(9.0, 11.0, 13.5), **kw):
+    out = []
+    for i, th in enumerate(throats):
+        run, _, _ = synthetic_bates_run(throat=th, **kw)
+        run["path"] = f"run_2026121{i}_120000.npz"
+        run["meta"]["motor"] = f"B{i + 1} ({th} mm)"
+        out.append(analyze_meta(run))
+    return out
+
+
+def test_combined_burns_recover_the_law():
+    from staticfire.burnrate import combine
+    c = combine(_burns())
+    for f in (c["avg_fit"], c["curve_fit"]):
+        assert f["a"] == pytest.approx(5.0, rel=0.05)
+        assert f["n"] == pytest.approx(0.35, abs=0.02)
+    assert c["avg_fit"]["points"] == 3 and "n_se" in c["avg_fit"]
+    # three throats span a much wider pressure range than one burn
+    assert c["curve_fit"]["p_max"] / c["curve_fit"]["p_min"] > 2.0
+    assert c["warnings"] == []
+
+
+def test_combine_warnings_and_range():
+    from staticfire.burnrate import combine
+    burns = _burns((9.0, 13.5))
+    burns[1]["meta"]["propellant"] = "KNDX"
+    static_run, _, _ = synthetic_bates_run()
+    static_run["meta"]["test_type"] = "static"
+    c = combine(burns + [analyze_meta(static_run)], p_min=0.5)
+    text = " ".join(c["warnings"])
+    assert "different propellants" in text and "1 run(s) skipped" in text
+    assert "no uncertainty" in text
+    assert c["curve_fit"]["p_min"] >= 0.5
+    assert "n_se" not in c["curve_fit"]
+    with pytest.raises(ValueError):
+        combine([analyze_meta(static_run)])
+
+
+def test_combined_exports(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    from staticfire.burnrate import combine, main, write_combined
+    c = combine(_burns())
+    assert write_combined(c, tmp_path / "k.pdf")[0].read_bytes()[:4] == b"%PDF"
+    tex = write_combined(c, tmp_path / "k.tex")
+    assert tex[0].parent.name == "k" and r"\toprule" in tex[0].read_text()
+    import shutil
+    import subprocess
+    if shutil.which("pdflatex"):                    # it must actually compile
+        r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
+                            tex[0].name], cwd=tex[0].parent, capture_output=True, timeout=120)
+        assert r.returncode == 0, r.stdout[-800:]
+    md = write_combined(c, tmp_path / "k.md")[0].read_text()
+    assert "| Burn |" in md and "Average-point fit" in md
+
+
+def test_update_meta_keeps_data(tmp_path):
+    from staticfire.runfile import load_run, save_run, update_meta
+    t = np.arange(100) / 1000
+    v = np.random.default_rng(0).normal(size=(100, 2)).astype("f4")
+    p = save_run(tmp_path / "r.npz", t, v, [{"name": "a", "scale": 1.0, "offset_v": 0.0}, {"name": "b", "scale": 1.0, "offset_v": 0.0}],
+                 {"motor": "M", "prop_mass_g": 1.0}, [{"event": "x", "t": 0.01}])
+    update_meta(p, {"test_type": "bates", "grain_od_mm": 50.0})
+    r = load_run(p)
+    assert r["meta"] == {"motor": "M", "prop_mass_g": 1.0, "test_type": "bates",
+                         "grain_od_mm": 50.0}
+    assert np.array_equal(r["volts"], v.astype(float)) and r["events"][0]["event"] == "x"
