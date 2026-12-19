@@ -118,7 +118,14 @@ require_continuity = true
 
 [recording]
 data_dir    = "runs_stand"    # better on a USB stick/SSD than the Pi SD card
-post_fire_s = 20              # keep recording after ignition, then auto-stop
+# The test ends at burnout: once thrust has been below burnout_pct of its peak for
+# burnout_hold_s, the stand records post_burn_s more, then saves. post_fire_s is
+# the limit (also used for a misfire, or when there is no thrust channel).
+post_fire_s    = 30           # stop this long after ignition at the latest
+end_on_burnout = true
+burnout_pct    = 5.0          # % of peak thrust
+burnout_hold_s = 1.0
+post_burn_s    = 3.0
 max_record_s = 600
 
 [telemetry]

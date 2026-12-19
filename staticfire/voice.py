@@ -36,6 +36,7 @@ PHRASES = {
     "ignition": "Ignition!",
     "abort": "Abort. Abort.",
     "complete": "Test complete.",
+    "burnout": "Burnout.",
     "link_lost": "Warning. Radio link lost.",
     "waiting": "Recording. Waiting for ignition.",
     "detected": "Ignition detected.",

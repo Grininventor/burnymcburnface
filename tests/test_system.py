@@ -322,3 +322,49 @@ def test_unknown_sensor_rejected(tmp_path):
     cfg["channels"][0]["sensors"].append("LC-99kN")
     with pytest.raises(ValueError, match="LC-99kN"):
         validate(cfg)
+
+
+def _fire_and_wait(cl, timeout=40):
+    events = []
+    cl.on_event.append(events.append)
+    time.sleep(1.0)
+    cl.arm({"motor": "T", "prop_mass_g": 120.0})
+    time.sleep(0.5)
+    cl.fire()
+    t_end = time.time() + timeout
+    while not any(e["event"] == "run_saved" for e in events) and time.time() < t_end:
+        time.sleep(0.1)
+    return events
+
+
+def test_test_ends_at_burnout_not_timer(tmp_path):
+    cfg = base_cfg(tmp_path)
+    cfg["recording"]["post_fire_s"] = 30          # the limit; burnout should come first
+    node, th, cl = start_system(cfg)
+    try:
+        events = _fire_and_wait(cl)
+        ev = {e["event"]: e for e in events}
+        assert "burnout" in ev and "run_saved" in ev, [e["event"] for e in events]
+        safe = ev["safe"]
+        assert safe["reason"] == "test complete"
+        # sim burn is 1.8 s; + 1 s below threshold + 3 s tail, not 30 s
+        assert 4.0 < safe["t"] - ev["ignition"]["t"] < 9.0
+        assert ev["burnout"]["peak_n"] > 100
+    finally:
+        cl.stop(); node.running = False; th.join(2)
+
+
+def test_misfire_falls_back_to_time_limit(tmp_path):
+    cfg = base_cfg(tmp_path)
+    cfg["recording"]["post_fire_s"] = 4.0
+    node, th, cl = start_system(cfg)
+    node.daq.burn = 0.0                             # motor never produces thrust
+    node.daq.avg_thrust = 0.0
+    try:
+        events = _fire_and_wait(cl)
+        names = [e["event"] for e in events]
+        assert "burnout" not in names and "run_saved" in names, names
+        safe = next(e for e in events if e["event"] == "safe")
+        assert safe["reason"] == "test complete (time limit)"
+    finally:
+        cl.stop(); node.running = False; th.join(2)

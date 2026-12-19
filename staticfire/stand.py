@@ -101,6 +101,7 @@ class StandNode:
         tn = cfg["analysis"]["thrust_channel"]
         self.thrust_idx = self.names.index(tn) if tn in self.names else None
         self.wait_start = 0.0
+        self.burn: dict | None = None       # burnout watch after ignition
 
         self.file_q: queue.Queue = queue.Queue()
 
@@ -171,16 +172,21 @@ class StandNode:
                 self.state = FIRING
                 self.fire_start = now
                 self.igniter.set(True)
+                self._start_burn_watch(now)
                 self.emit("ignition", pulse_s=self.cfg["igniter"]["pulse_s"])
             if self.state == FIRING and now - self.fire_start >= self.cfg["igniter"]["pulse_s"]:
                 self.igniter.set(False)
                 self.emit("igniter_off")
                 self.state = POSTFIRE
-                self.postfire_end = now + self.cfg["recording"]["post_fire_s"]
-            if self.state == POSTFIRE and now >= self.postfire_end:
+                self.postfire_end = self.fire_start + self.cfg["recording"]["post_fire_s"]
+            burnt = self.burn is not None and self.burn["end"] is not None \
+                and now >= self.burn["end"]
+            if self.state == POSTFIRE and (now >= self.postfire_end or burnt):
                 self.state = SAFE
                 self.arm_key = None
-                self.emit("safe", reason="test complete", prev=POSTFIRE)
+                self.burn = None
+                self.emit("safe", reason="test complete" if burnt else
+                          "test complete (time limit)", prev=POSTFIRE)
                 self._finish_recording()
             # hard guard: igniter can never be on outside FIRING
             if self.state != FIRING and self.igniter.state:
@@ -220,10 +226,57 @@ class StandNode:
         t = t0 + hit * dt
         self.state = POSTFIRE
         self.postfire_end = time.monotonic() + self.cfg["recording"]["post_fire_s"]
+        self._start_burn_watch(time.monotonic())
         # "ignition" = current applied to the igniter (sense line): gives the
         # ignition delay. A thrust trigger only tells us when thrust started.
         self.emit("ignition" if source == "sense" else "thrust_detected", t=t,
                   source=source)
+
+    # ------------------------------------------------------------ burnout
+    def _start_burn_watch(self, now: float) -> None:
+        """After ignition, end the test once thrust is back to zero, instead of
+        always recording the full post_fire_s (which stays as the limit)."""
+        r = self.cfg["recording"]
+        if not r.get("end_on_burnout", True) or self.thrust_idx is None \
+                or self._hist.shape[0] < 10:
+            self.burn = None
+            return
+        c = self.chans[self.thrust_idx]
+        hist = (self._hist[:, self.thrust_idx] - c["offset_v"]) * c["scale"]
+        self.burn = {"base": float(np.nanmedian(hist)), "noise": float(np.nanstd(hist)),
+                     "peak": 0.0, "lit": False, "below": None, "end": None, "t0": now}
+
+    def _watch_burn(self, volts: np.ndarray) -> None:
+        """Called with the lock held for every DAQ block while FIRING/POSTFIRE."""
+        b, r = self.burn, self.cfg["recording"]
+        if b is None:
+            return
+        c = self.chans[self.thrust_idx]
+        f = float(np.nanmedian((volts[:, self.thrust_idx] - c["offset_v"]) * c["scale"])) \
+            - b["base"]
+        now = time.monotonic()
+        on = max(self.cfg["igniter"]["detect_thrust_n"], 8 * b["noise"])
+        b["peak"] = max(b["peak"], f)
+        if f > on:
+            if not b["lit"]:
+                b["lit"] = True
+            if b["end"] is not None:                 # it relit (chuffing): keep going
+                b["end"] = None
+                self.emit("burn_resumed")
+            b["below"] = None
+            return
+        if not b["lit"]:
+            return                                   # no thrust yet (or misfire): time limit
+        off = max(on, b["peak"] * r.get("burnout_pct", 5.0) / 100)
+        if f < off and b["end"] is None:
+            if b["below"] is None:
+                b["below"] = now
+            elif now - b["below"] >= r.get("burnout_hold_s", 1.0):
+                b["end"] = now + r.get("post_burn_s", 3.0)
+                self.emit("burnout", peak_n=round(b["peak"], 1),
+                          after_s=round(b["below"] - b["t0"], 2))
+        elif f >= off:
+            b["below"] = None
 
     def _sim_external_fire(self) -> None:
         """Simulator only: play the part of the separate firing system."""
@@ -428,6 +481,8 @@ class StandNode:
                     self.latest_volts = volts[-1]
                     if self.state == WAITING:
                         self._detect_ignition(t0, dt, volts)
+                    elif self.state in (FIRING, POSTFIRE):
+                        self._watch_burn(volts)
                     self._hist = np.vstack([self._hist, volts])[-int(self.daq.rate * 2):]
                 self.rec.write(t0, dt, volts)
                 self._telemetry(t0, dt, volts)

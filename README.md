@@ -101,8 +101,8 @@ Many teams keep firing and data acquisition fully separate. Set
     the igniter was energised, so the ignition delay is measured too.
   - **Thrust rise** (fallback, `detect_thrust_n`): triggers when thrust rises that much
     above the recent baseline. No ignition delay in this case.
-- After ignition it records `post_fire_s` more, saves, and the station downloads and
-  analyses as usual. With no ignition within `arm_timeout_s`, or on STOP, the
+- After ignition it records until burnout (see **When a test ends** below), saves, and
+  the station downloads and analyses as usual. With no ignition within `arm_timeout_s`, or on STOP, the
   recording is saved anyway, which is useful for hang-fires.
 - **A radio dropout does not stop the recording** in this mode, since your other system
   may still fire.
@@ -372,8 +372,9 @@ Test procedure in the GUI:
 5. Press **FIRE** and confirm. Watch the countdown; **Esc / ABORT** stops it.
    A voice calls out "Armed", the countdown ("Ten … One"), "Ignition", "Abort" and
    "Test complete". Untick **Voice announcements** to silence it.
-6. About 20 s after ignition (`post_fire_s`), the stand stops recording. The station
-   then downloads the file and shows the analysis.
+6. A few seconds after burnout, the stand stops recording. The station then downloads
+   the file and shows the analysis. The plots stop scrolling and show the whole test;
+   **▶ Back to live view** (or arming, recording or taring again) resumes live data.
 7. **Before you approach the stand,** pull the arm key and wait the hang-fire time your
    range requires.
 
@@ -381,6 +382,16 @@ Recording without firing (calibration, a check weight on the load cell): press t
 big **● START RECORDING** button, which turns red and becomes **■ STOP RECORDING**
 while recording. In external ignition mode, **▶ START TEST** becomes
 **■ STOP RECORDING** in the same way (Esc also stops it).
+
+### When a test ends
+
+The stand watches the thrust after ignition. Once thrust has stayed below
+`burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), it announces burnout,
+records `post_burn_s` (3 s) more for the tail, then saves. If the motor chuffs and
+relights, the countdown to the end is cancelled. `post_fire_s` (30 s after ignition)
+is the limit: it ends a misfire or a hang-fire recording, and is the only rule when
+there is no thrust channel or `end_on_burnout = false`. All of these are under
+`[recording]` in the config.
 
 Voice options under `[station]` in the config:
 ```toml

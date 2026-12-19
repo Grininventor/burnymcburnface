@@ -87,15 +87,37 @@ class TestTab(QtWidgets.QWidget):
         self._pending: dict[str, int] = {}
 
         root = QtWidgets.QHBoxLayout(self)
-        left = QtWidgets.QVBoxLayout()
-        root.addLayout(left, 0)
+        root.setContentsMargins(4, 4, 4, 4)
+        self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        root.addWidget(self.split)
+        # left column: status pinned at the top, record/firing buttons pinned at
+        # the bottom (ABORT must never scroll out of view); in between, the
+        # motor info, sensors and log scroll on short screens
+        left_outer = QtWidgets.QWidget()
+        lo = QtWidgets.QVBoxLayout(left_outer)
+        lo.setContentsMargins(0, 0, 6, 0)
+        top = QtWidgets.QVBoxLayout()
+        lo.addLayout(top)
+        left_w = QtWidgets.QWidget()
+        left = QtWidgets.QVBoxLayout(left_w)
+        left.setContentsMargins(0, 0, 0, 0)
+        self.left_scroll = QtWidgets.QScrollArea()
+        self.left_scroll.setWidgetResizable(True)
+        self.left_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.left_scroll.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.left_scroll.setWidget(left_w)
+        lo.addWidget(self.left_scroll, 1)
+        bottom = QtWidgets.QVBoxLayout()
+        lo.addLayout(bottom)
+        self.split.addWidget(left_outer)
 
         # ---- status header
         self.state_lbl = QtWidgets.QLabel("NO LINK")
         self.state_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.state_lbl.setMinimumHeight(70)
+        self.state_lbl.setMinimumHeight(64)
         self.state_lbl.setMinimumWidth(330)
-        left.addWidget(self.state_lbl)
+        top.addWidget(self.state_lbl)
         grid = QtWidgets.QGridLayout()
         self.link_lbl = QtWidgets.QLabel()
         self.cont_lbl = QtWidgets.QLabel()
@@ -105,7 +127,10 @@ class TestTab(QtWidgets.QWidget):
                                     ("Recording", self.rec_lbl), ("Fire output", self.ign_lbl)]):
             grid.addWidget(QtWidgets.QLabel(k + ":"), i, 0)
             grid.addWidget(w, i, 1)
-        left.addLayout(grid)
+        top.addLayout(grid)
+        self.vals = QtWidgets.QLabel()
+        self.vals.setStyleSheet("font-family:monospace;font-size:13px")
+        top.addWidget(self.vals)
 
         # ---- motor info
         box = QtWidgets.QGroupBox("Motor / test info (saved with the run)")
@@ -142,9 +167,9 @@ class TestTab(QtWidgets.QWidget):
 
         # ---- controls
         self.b_tare = QtWidgets.QPushButton("Tare sensors")
-        left.addWidget(self.b_tare)
+        bottom.addWidget(self.b_tare)
         self.b_rec = big_button("● START RECORDING", "#34495e", 52)
-        left.addWidget(self.b_rec)
+        bottom.addWidget(self.b_rec)
 
         sbox = QtWidgets.QGroupBox("Firing")
         self.sbox = sbox
@@ -170,30 +195,46 @@ class TestTab(QtWidgets.QWidget):
         self.chk_voice.setChecked(bool(cfg["station"].get("voice", True)))
         sl.addWidget(self.chk_voice)
         self.mode = None
-        left.addWidget(sbox)
-
-        self.vals = QtWidgets.QLabel()
-        self.vals.setStyleSheet("font-family:monospace;font-size:13px")
-        left.addWidget(self.vals)
+        bottom.addWidget(sbox)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
+        self.log.setMinimumHeight(70)
         left.addWidget(self.log, 1)
 
         # ---- right: plots + runs
-        right = QtWidgets.QVBoxLayout()
-        root.addLayout(right, 1)
+        right_w = QtWidgets.QWidget()
+        right = QtWidgets.QVBoxLayout(right_w)
+        right.setContentsMargins(6, 0, 0, 0)
+        self.split.addWidget(right_w)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
+        self.split.setCollapsible(1, False)
         self.countdown_lbl = QtWidgets.QLabel("")
         self.countdown_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.countdown_lbl.setStyleSheet("font-size:44px;font-weight:bold;color:#c0392b")
         self.countdown_lbl.hide()
         right.addWidget(self.countdown_lbl)
+        self.freeze_bar = QtWidgets.QWidget()
+        self.freeze_bar.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
+        fb = QtWidgets.QHBoxLayout(self.freeze_bar)
+        fb.setContentsMargins(8, 4, 8, 4)
+        self.freeze_bar.setStyleSheet("background:#fdebd0;border-radius:6px")
+        self.freeze_lbl = QtWidgets.QLabel()
+        self.freeze_lbl.setStyleSheet("font-weight:bold;color:#6e2c00")
+        self.b_live = QtWidgets.QPushButton("▶ Back to live view")
+        self.b_live.setStyleSheet("background:white;padding:4px 10px")
+        fb.addWidget(self.freeze_lbl, 1)
+        fb.addWidget(self.b_live)
+        self.freeze_bar.hide()
+        right.addWidget(self.freeze_bar)
         # 1 px antialiased lines: ~100x faster to draw than 2 px (measured)
         pg.setConfigOptions(antialias=True)
         self.glw = pg.GraphicsLayoutWidget()
         right.addWidget(self.glw, 1)
         self.curves = {}
+        self.plots = []
         first = None
         for k, i in enumerate(self.plot_idx):
             c = self.chans[i]
@@ -201,6 +242,7 @@ class TestTab(QtWidgets.QWidget):
             p.showGrid(x=True, y=True, alpha=0.3)
             p.setLabel("left", f"{c['name']} [{c.get('unit', '')}]")
             p.getAxis("left").enableAutoSIPrefix(False)
+            self.plots.append(p)
             if first is None:
                 first = p
             else:
@@ -215,19 +257,22 @@ class TestTab(QtWidgets.QWidget):
         rbox = QtWidgets.QGroupBox("Runs on the stand computer")
         rl = QtWidgets.QHBoxLayout(rbox)
         self.runs = QtWidgets.QComboBox()
-        self.runs.setMinimumWidth(260)
+        self.runs.setMinimumWidth(200)
         self.b_refresh = QtWidgets.QPushButton("Refresh")
         self.b_dl = QtWidgets.QPushButton("Download over radio")
         self.chk_auto = QtWidgets.QCheckBox("Auto download + analyse after test")
         self.chk_auto.setChecked(True)
         self.prog = QtWidgets.QProgressBar()
+        self.prog.setMaximumWidth(160)
         for w in (self.runs, self.b_refresh, self.b_dl, self.prog, self.chk_auto):
             rl.addWidget(w)
         right.addWidget(rbox)
 
         # ---- wiring
-        self.b_tare.clicked.connect(lambda: self.run_cmd("tare", lambda: self.cl.command("tare")))
+        self.b_tare.clicked.connect(lambda: (self.go_live(), self.run_cmd(
+            "tare", lambda: self.cl.command("tare"))))
         self.b_rec.clicked.connect(self.toggle_rec)
+        self.b_live.clicked.connect(self.go_live)
         self.b_arm.clicked.connect(self.arm_clicked)
         self.b_fire.clicked.connect(self.do_fire)
         self.b_abort.clicked.connect(self.do_abort)
@@ -241,6 +286,10 @@ class TestTab(QtWidgets.QWidget):
         self.br.result.connect(self.on_result)
         self.br.progress.connect(lambda a, b: (self.prog.setMaximum(b), self.prog.setValue(a)))
 
+        sb = self.left_scroll.verticalScrollBar().sizeHint().width()
+        self.left_scroll.setMinimumWidth(left_w.minimumSizeHint().width() + sb + 4)
+        self.left_scroll.setMinimumHeight(120)
+
         self.voice = Voice(cfg["station"].get("voice_name", ""),
                            int(cfg["safety"]["countdown_s"]), self)
         self.chk_voice.toggled.connect(lambda on: setattr(self.voice, "enabled", on))
@@ -249,6 +298,11 @@ class TestTab(QtWidgets.QWidget):
         self.last_link = None
         self.last_state = None
         self.plot_dirty = False
+        # telemetry of the current recording, shown whole when the test ends
+        self.collecting = False
+        self.rec_t: list = []
+        self.rec_d: list = []
+        self.frozen_at: float | None = None
 
         self.timer = QtCore.QTimer(self, interval=150, timeout=self.refresh)       # labels
         self.timer.start()
@@ -303,6 +357,7 @@ class TestTab(QtWidgets.QWidget):
             self.run_cmd("rec_stop", lambda: self.cl.command("rec_stop"))
         else:
             meta = self.meta()
+            self.start_collecting()
             self.run_cmd("rec_start", lambda: self.cl.command("rec_start", meta=meta))
 
     def arm_clicked(self):
@@ -320,6 +375,7 @@ class TestTab(QtWidgets.QWidget):
                     self, "No propellant mass", "Propellant mass is 0 - Isp can't be "
                     "computed. Arm anyway?") != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
+        self.start_collecting()
         self.run_cmd("arm", lambda: self.cl.arm(meta))
 
     def do_fire(self):
@@ -383,6 +439,43 @@ class TestTab(QtWidgets.QWidget):
         self.buf_t.extend(t.tolist())
         for j in range(d.shape[1]):
             self.buf[j].extend(d[:, j].tolist())
+        if self.collecting or (self.cl.status.get("rec") and self.frozen_at is None):
+            self.collecting = True
+            self.rec_t.append(np.asarray(t, float))
+            self.rec_d.append(np.asarray(d, float))
+        self.plot_dirty = True
+
+    # ------------------------------------------------------------ plot freeze
+    def start_collecting(self):
+        self.go_live()
+        self.collecting = True
+        self.rec_t, self.rec_d = [], []
+
+    def freeze_on_run(self, name: str):
+        """Recording ended: stop scrolling and show the whole recording."""
+        self.collecting = False
+        if not self.rec_t:
+            return
+        t = np.concatenate(self.rec_t)
+        d = np.concatenate(self.rec_d)
+        self.rec_t, self.rec_d = [], []
+        for i, curve in self.curves.items():
+            if i < d.shape[1]:
+                curve.setData(t, d[:, i])
+        for p in self.plots:
+            p.enableAutoRange()
+        self.frozen_at = time.monotonic()
+        self.freeze_lbl.setText(f"Showing {name.removesuffix('.npz')}  "
+                                f"({t[-1] - t[0]:.1f} s).  Live view paused.")
+        self.freeze_bar.show()
+
+    def go_live(self):
+        if self.frozen_at is None:
+            return
+        self.frozen_at = None
+        self.freeze_bar.hide()
+        for p in self.plots:
+            p.enableAutoRange()
         self.plot_dirty = True
 
     def voice_tick(self):
@@ -394,7 +487,7 @@ class TestTab(QtWidgets.QWidget):
             self.voice.speak(word)
 
     def update_plots(self):
-        if not self.plot_dirty or not self.buf_t:
+        if self.frozen_at is not None or not self.plot_dirty or not self.buf_t:
             return
         self.plot_dirty = False
         t = np.fromiter(self.buf_t, float)
@@ -424,9 +517,11 @@ class TestTab(QtWidgets.QWidget):
             v.speak("waiting")
         elif e == "abort":
             v.speak("abort")
+        elif e == "burnout":
+            v.speak("burnout")
         elif e == "safe":
             prev, reason = ev.get("prev"), ev.get("reason", "")
-            if reason == "test complete":
+            if reason.startswith("test complete"):
                 v.speak("complete")
             elif prev == "COUNTDOWN":
                 self.caller.said.add("ignition")       # never say ignition after an abort
@@ -436,6 +531,7 @@ class TestTab(QtWidgets.QWidget):
             elif prev == "WAITING":
                 v.speak("stopped")
         if e == "run_saved":
+            self.freeze_on_run(ev.get("name", "run"))
             self.refresh_runs()
             if self.chk_auto.isChecked() and ev.get("name"):
                 self.download(ev["name"], analyse=True)
@@ -495,6 +591,11 @@ class TestTab(QtWidgets.QWidget):
         set_text(self.ign_lbl, "none (external system)" if mode == "external" else
                  "<b style='color:#c0392b'>ENERGISED</b>" if st.get("ign") else "off")
 
+        # something new started (here or elsewhere): back to live. Status can lag
+        # the run_saved event a little, hence the 2 s grace.
+        if self.frozen_at is not None and time.monotonic() - self.frozen_at > 2.0 \
+                and link and (state != "SAFE" or rec):
+            self.start_collecting()
         safe = link and state == "SAFE"
         # ---- record toggle (normal mode)
         if rec and state == "SAFE":
@@ -691,7 +792,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.addTab(self.test, "Test / Live")
         self.tabs.addTab(self.analysis, "Analysis")
         self.setCentralWidget(self.tabs)
-        self.resize(1400, 900)
+        scr = QtGui.QGuiApplication.primaryScreen()
+        g = scr.availableGeometry() if scr is not None else QtCore.QRect(0, 0, 1400, 900)
+        self.resize(min(1400, int(g.width() * 0.95)), min(900, int(g.height() * 0.92)))
         m = self.menuBar().addMenu("File")
         cfg_path = cfg.get("_config_path", "")
 
