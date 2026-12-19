@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Mac app builds (packaging/build_mac.sh)
+build/
+dist/
+
+# Test data and per-machine config
+runs_stand/
+runs_station/
+config.toml
+
+.DS_Store

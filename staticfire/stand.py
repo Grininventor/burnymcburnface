@@ -1,0 +1,561 @@
+"""Stand node: runs on the computer next to the test stand, wired to the
+NI USB-6008 and the fire relay. Talks to the ground station over the radio.
+
+    python -m staticfire.stand --config config.toml            # real hardware
+    python -m staticfire.stand --config config.toml --sim      # simulator
+
+Safety logic (all enforced HERE, on the stand, not on the station):
+
+  SAFE --arm--> ARMED --fire(key)--> COUNTDOWN --T0--> FIRING --pulse--> POSTFIRE --> SAFE
+                  |                      |                |
+                  +-- disarm / abort / link loss / arm timeout / continuity lost --> SAFE
+                                                          +-- abort: igniter off at once
+
+* The igniter output is only ever ON in FIRING, for at most igniter.pulse_s.
+* The countdown runs on the stand, so radio latency cannot shift T-0, and a
+  radio dropout during ARMED or COUNTDOWN disarms automatically.
+* FIRE must carry the random key handed out by the ARM acknowledgement, so a
+  stray/duplicated packet cannot fire.
+
+External ignition mode (igniter.mode = "external"): a separate firing system
+fires the motor and this program never drives an output. It only records:
+
+  SAFE --arm--> WAITING --ignition detected--> POSTFIRE --> SAFE (run saved)
+                   +-- stop / timeout (run saved anyway) --> SAFE
+
+Ignition is detected on the full-rate data, from an "ignition sense" channel
+(igniter voltage or a trigger output of the firing box) and/or a thrust rise.
+A radio dropout does NOT stop the recording in this mode, since the other
+system may still fire.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import queue
+import secrets
+import threading
+import time
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+from . import protocol as P
+from .config import apply_sensor, load_config
+from .hardware import make_hardware, volts_to_eng
+from .runfile import Recorder
+from .transport import make_transport
+
+log = logging.getLogger("stand")
+
+SAFE, ARMED, COUNTDOWN, FIRING, POSTFIRE = "SAFE", "ARMED", "COUNTDOWN", "FIRING", "POSTFIRE"
+WAITING = "WAITING"          # external mode: recording, waiting for the other system to fire
+
+
+class StandNode:
+    def __init__(self, cfg: dict, simulate: bool = False, transport=None):
+        self.cfg = cfg
+        self.chans = cfg["channels"]
+        self.names = [c["name"] for c in self.chans]
+        self.daq, self.igniter = make_hardware(cfg, simulate)
+        self.simulate = simulate
+        self.tx = transport or make_transport(cfg["radio"], "stand")
+        self.dec = P.FrameDecoder()
+        self.rec = Recorder(cfg["recording"]["data_dir"], self.chans)
+        recovered = self.rec.recover_orphans()
+        if recovered:
+            log.warning("recovered interrupted recordings: %s", recovered)
+
+        self.lock = threading.RLock()
+        self.state = SAFE
+        self.arm_key: int | None = None
+        self.arm_time = 0.0
+        self.countdown_end = 0.0
+        self.fire_start = 0.0
+        self.postfire_end = 0.0
+        self.last_hb = 0.0
+        self.seq = 0
+        self.handled_cmds: dict[int, dict] = {}   # cmd id -> ack (dedup retries)
+        self.tare = np.zeros(len(self.chans))
+        self.latest_eng = np.zeros(len(self.chans))
+        self.latest_volts = np.zeros(len(self.chans))
+        self.daq_time = 0.0               # sample-clock time of last block end
+        self.daq_time_mono = time.monotonic()
+        self.last_run = ""
+        self.daq_error = ""
+        self.running = False
+
+        rate = cfg["daq"]["rate_hz"]
+        self.decim = max(1, int(round(rate / cfg["telemetry"]["rate_hz"])))
+        self.tel_batch = int(cfg["telemetry"]["batch"])
+        self._tel_acc: list[np.ndarray] = []
+        self._tel_t0: float | None = None
+        self._hist = np.zeros((0, len(self.chans)))   # last ~2 s for tare
+        ig = cfg["igniter"]
+        self.cont_idx = (self.names.index(ig["continuity_channel"])
+                         if ig["continuity_channel"] else None)
+        self.external = ig["mode"] == "external"
+        self.sense_idx = (self.names.index(ig["ignition_sense_channel"])
+                          if ig["ignition_sense_channel"] else None)
+        tn = cfg["analysis"]["thrust_channel"]
+        self.thrust_idx = self.names.index(tn) if tn in self.names else None
+        self.wait_start = 0.0
+
+        self.file_q: queue.Queue = queue.Queue()
+
+    # ------------------------------------------------------------ radio out
+    def send(self, mtype: int, body: bytes = b"") -> None:
+        self.seq = (self.seq + 1) & 0xFFFF
+        try:
+            self.tx.write(P.encode_frame(mtype, self.seq, body))
+        except Exception as e:  # never let a radio hiccup kill the stand loop
+            log.error("radio write failed: %s", e)
+
+    def send_json(self, mtype: int, obj: dict) -> None:
+        self.seq = (self.seq + 1) & 0xFFFF
+        try:
+            self.tx.write(P.encode_json(mtype, self.seq, obj))
+        except Exception as e:
+            log.error("radio write failed: %s", e)
+
+    def emit(self, event: str, t: float | None = None, **kw) -> None:
+        log.info("EVENT %s %s", event, kw)
+        if t is None:
+            t = self.now_daq()
+        self.rec.event(t, event, **kw)
+        self.send_json(P.Msg.EVENT, {"event": event, "t": round(t, 4), **kw})
+
+    def now_daq(self) -> float:
+        return self.daq_time + (time.monotonic() - self.daq_time_mono)
+
+    # ------------------------------------------------------------ continuity
+    def continuity_ok(self) -> bool | None:
+        if self.cont_idx is None:
+            return None
+        v = self.latest_volts[self.cont_idx]
+        ig = self.cfg["igniter"]
+        return bool(ig["continuity_min_v"] <= v <= ig["continuity_max_v"])
+
+    # ------------------------------------------------------------ state machine
+    def _go_safe(self, reason: str) -> None:
+        self.igniter.set(False)
+        prev = self.state
+        self.state = SAFE
+        self.arm_key = None
+        self.emit("safe", reason=reason, prev=prev)
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        s = self.cfg["safety"]
+        with self.lock:
+            link_ok = (now - self.last_hb) < s["link_timeout_s"]
+            if self.state in (ARMED, COUNTDOWN):
+                if not link_ok:
+                    self._go_safe("link lost")
+                    self._stop_recording_later(0)
+                elif now - self.arm_time > s["arm_timeout_s"]:
+                    self._go_safe("arm timeout")
+                    self._stop_recording_later(0)
+                elif self.daq_error or self.igniter.error:
+                    self._go_safe("hardware error")
+                elif (s["require_continuity"] and self.continuity_ok() is False):
+                    self._go_safe("continuity lost")
+                    self._stop_recording_later(0)
+            if self.state == WAITING:
+                if now - self.wait_start > s["arm_timeout_s"]:
+                    self._end_wait("no ignition detected (timeout)")
+                elif self.daq_error:
+                    self._end_wait("hardware error")
+            if self.state == COUNTDOWN and now >= self.countdown_end:
+                self.state = FIRING
+                self.fire_start = now
+                self.igniter.set(True)
+                self.emit("ignition", pulse_s=self.cfg["igniter"]["pulse_s"])
+            if self.state == FIRING and now - self.fire_start >= self.cfg["igniter"]["pulse_s"]:
+                self.igniter.set(False)
+                self.emit("igniter_off")
+                self.state = POSTFIRE
+                self.postfire_end = now + self.cfg["recording"]["post_fire_s"]
+            if self.state == POSTFIRE and now >= self.postfire_end:
+                self.state = SAFE
+                self.arm_key = None
+                self.emit("safe", reason="test complete", prev=POSTFIRE)
+                self._finish_recording()
+            # hard guard: igniter can never be on outside FIRING
+            if self.state != FIRING and self.igniter.state:
+                self.igniter.set(False)
+            if self.rec.active and self.state == SAFE and self.rec.n / self.daq.rate > \
+                    self.cfg["recording"]["max_record_s"]:
+                self._finish_recording()
+
+    def _end_wait(self, reason: str) -> None:
+        """External mode: leave WAITING without an ignition; keep the data."""
+        self.state = SAFE
+        self.emit("safe", reason=reason, prev=WAITING)
+        self._finish_recording()
+
+    def _detect_ignition(self, t0: float, dt: float, volts: np.ndarray) -> None:
+        """External mode: find the first sample showing ignition (called with
+        the lock held, before this block is added to the history)."""
+        ig = self.cfg["igniter"]
+        hit, source = None, ""
+        if self.sense_idx is not None:
+            idx = np.flatnonzero(volts[:, self.sense_idx] > ig["ignition_sense_v"])
+            if idx.size:
+                hit, source = int(idx[0]), "sense"
+        if hit is None and self.thrust_idx is not None and ig["detect_thrust_n"] > 0 \
+                and self._hist.shape[0] > 10:
+            c = self.chans[self.thrust_idx]
+            f = (volts[:, self.thrust_idx] - c["offset_v"]) * c["scale"]
+            hist = (self._hist[:, self.thrust_idx] - c["offset_v"]) * c["scale"]
+            base = np.nanmedian(hist)
+            # never trigger on noise: a big load cell on a 12-bit DAQ steps ~25 N/count
+            thr = max(ig["detect_thrust_n"], 8 * float(np.nanstd(hist)))
+            idx = np.flatnonzero(f - base > thr)
+            if idx.size:
+                hit, source = int(idx[0]), "thrust"
+        if hit is None:
+            return
+        t = t0 + hit * dt
+        self.state = POSTFIRE
+        self.postfire_end = time.monotonic() + self.cfg["recording"]["post_fire_s"]
+        # "ignition" = current applied to the igniter (sense line): gives the
+        # ignition delay. A thrust trigger only tells us when thrust started.
+        self.emit("ignition" if source == "sense" else "thrust_detected", t=t,
+                  source=source)
+
+    def _sim_external_fire(self) -> None:
+        """Simulator only: play the part of the separate firing system."""
+        if self.state == WAITING:
+            self.igniter.sim_external_fire(self.cfg["igniter"]["pulse_s"])
+
+    def _stop_recording_later(self, delay: float) -> None:
+        if self.rec.active and self.rec.meta.get("auto"):
+            threading.Timer(delay, self._finish_recording).start()
+
+    def _finish_recording(self) -> None:
+        name = self.rec.stop()
+        if name:
+            self.last_run = name
+            self.send_json(P.Msg.EVENT, {"event": "run_saved", "name": name})
+            log.info("saved %s", name)
+
+    # ------------------------------------------------------------ commands
+    def handle_cmd(self, msg: dict) -> dict:
+        cid = msg.get("id")
+        if cid in self.handled_cmds:       # retry of a command we already did
+            return self.handled_cmds[cid]
+        cmd = msg.get("cmd")
+        try:
+            ack = self._do_cmd(cmd, msg)
+        except Exception as e:
+            log.exception("command %s failed", cmd)
+            ack = {"ok": False, "msg": f"error: {e}"}
+        ack["id"] = cid
+        ack["cmd"] = cmd
+        self.handled_cmds[cid] = ack
+        if len(self.handled_cmds) > 200:
+            for k in list(self.handled_cmds)[:100]:
+                del self.handled_cmds[k]
+        return ack
+
+    def _do_cmd(self, cmd: str, m: dict) -> dict:
+        s = self.cfg["safety"]
+        with self.lock:
+            if cmd == "ping":
+                return {"ok": True, "msg": "pong"}
+
+            if cmd in ("abort", "disarm") and self.external:
+                if self.state == WAITING:
+                    self._end_wait(f"stopped by station ({cmd})")
+                    return {"ok": True, "msg": "recording stopped and saved"}
+                if self.state == POSTFIRE:
+                    return {"ok": True, "msg": "ignition seen; recording the tail"}
+                return {"ok": True, "msg": "SAFE"}
+
+            if cmd in ("abort", "disarm"):
+                if self.state == FIRING:
+                    self.igniter.set(False)
+                    self.state = POSTFIRE
+                    self.postfire_end = time.monotonic() + self.cfg["recording"]["post_fire_s"]
+                    self.emit("abort", during=FIRING)
+                    return {"ok": True, "msg": "igniter cut, still recording"}
+                if self.state == POSTFIRE:
+                    return {"ok": True, "msg": "already fired; recording tail"}
+                was = self.state
+                self.igniter.set(False)
+                if was != SAFE:
+                    self._go_safe(cmd)
+                    self._stop_recording_later(1.0)
+                return {"ok": True, "msg": f"SAFE (was {was})"}
+
+            if cmd == "arm" and self.external:
+                if self.state != SAFE:
+                    return {"ok": False, "msg": f"cannot start from {self.state}"}
+                if self.daq_error:
+                    return {"ok": False, "msg": f"hardware error: {self.daq_error}"}
+                if not self.rec.active:
+                    self.rec.start(dict(m.get("meta", {}), auto=True, simulated=self.simulate,
+                                        ignition="external", tare_live=self.tare.tolist()))
+                self.state = WAITING
+                self.wait_start = time.monotonic()
+                self.emit("waiting", run=self.rec.name)
+                if self.simulate:
+                    threading.Timer(float(s["countdown_s"]), self._sim_external_fire).start()
+                return {"ok": True, "msg": "recording, waiting for ignition",
+                        "key": None, "run": self.rec.name}
+
+            if cmd == "fire" and self.external:
+                return {"ok": False, "msg": "external ignition mode: fire with your firing system"}
+
+            if cmd == "arm":
+                if self.state != SAFE:
+                    return {"ok": False, "msg": f"cannot arm from {self.state}"}
+                if self.daq_error or self.igniter.error:
+                    return {"ok": False,
+                            "msg": f"hardware error: {self.daq_error or self.igniter.error}"}
+                if s["require_continuity"] and not self.continuity_ok():
+                    return {"ok": False, "msg": "NO IGNITER CONTINUITY"}
+                if not self.rec.active:
+                    meta = dict(m.get("meta", {}), auto=True, simulated=self.simulate,
+                                tare_live=self.tare.tolist())
+                    self.rec.start(meta)
+                self.arm_key = secrets.randbits(31)
+                self.arm_time = time.monotonic()
+                self.state = ARMED
+                self.emit("armed", run=self.rec.name)
+                return {"ok": True, "msg": "ARMED", "key": self.arm_key, "run": self.rec.name}
+
+            if cmd == "fire":
+                if self.state != ARMED:
+                    return {"ok": False, "msg": f"not armed ({self.state})"}
+                if m.get("key") != self.arm_key:
+                    return {"ok": False, "msg": "bad arm key"}
+                if s["require_continuity"] and not self.continuity_ok():
+                    self._go_safe("continuity lost")
+                    return {"ok": False, "msg": "NO IGNITER CONTINUITY - disarmed"}
+                cd = float(s["countdown_s"])
+                self.state = COUNTDOWN
+                self.countdown_end = time.monotonic() + cd
+                self.emit("countdown", seconds=cd)
+                return {"ok": True, "msg": f"countdown {cd:.0f} s"}
+
+            if cmd == "tare":
+                if self.state != SAFE:
+                    return {"ok": False, "msg": "tare only when SAFE"}
+                if self._hist.shape[0] < 10:
+                    return {"ok": False, "msg": "not enough data yet"}
+                raw = volts_to_eng(self._hist, self.chans)
+                for j, c in enumerate(self.chans):
+                    if c["tare"]:
+                        self.tare[j] = float(np.nanmean(raw[:, j]))
+                return {"ok": True, "msg": "tared",
+                        "tare": dict(zip(self.names, self.tare.round(4).tolist()))}
+
+            if cmd == "rec_start":
+                if self.rec.active:
+                    return {"ok": False, "msg": "already recording"}
+                name = self.rec.start(dict(m.get("meta", {}), auto=False,
+                                           simulated=self.simulate))
+                return {"ok": True, "msg": f"recording {name}", "run": name}
+
+            if cmd == "rec_stop":
+                if self.state != SAFE:
+                    return {"ok": False, "msg": "cannot stop recording during a test"}
+                name = self.rec.stop()
+                if not name:
+                    return {"ok": True, "msg": "was not recording"}
+                self.last_run = name
+                return {"ok": True, "msg": f"saved {name}", "run": name}
+
+            if cmd == "set_sensors":
+                if self.state != SAFE or self.rec.active:
+                    return {"ok": False, "msg": "change sensors only when SAFE and not recording"}
+                changed = []
+                for ch, sensor in (m.get("sensors") or {}).items():
+                    j = self.names.index(ch)
+                    c = self.chans[j]
+                    if sensor not in c.get("sensors", []):
+                        return {"ok": False, "msg": f"{sensor!r} is not an option for {ch}"}
+                    if c.get("sensor") != sensor:
+                        apply_sensor(c, sensor, self.cfg["sensors"])
+                        self.tare[j] = 0.0          # old tare was in the old sensor's units
+                        changed.append(f"{ch}={sensor}")
+                if changed:
+                    self.emit("sensors", changed=changed)
+                return {"ok": True, "msg": ("set " + ", ".join(changed) + "; re-tare")
+                        if changed else "unchanged"}
+
+            if cmd == "list_runs":
+                return {"ok": True, "runs": self.rec.list_runs()[-30:]}
+
+            if cmd == "file_info":
+                p = self._run_path(m["name"])
+                data = p.read_bytes()
+                cs = int(self.cfg["radio"]["chunk_size"])
+                return {"ok": True, "name": p.name, "size": len(data),
+                        "chunks": (len(data) + cs - 1) // cs, "chunk_size": cs,
+                        "crc32": zlib.crc32(data)}
+
+            if cmd == "get_chunks":
+                if self.state != SAFE:
+                    return {"ok": False, "msg": "no file transfer during a test"}
+                p = self._run_path(m["name"])
+                self.file_q.put((p, int(m["xfer"]), list(m["idx"])))
+                return {"ok": True, "msg": "sending", "n": len(m["idx"])}
+
+            return {"ok": False, "msg": f"unknown command {cmd!r}"}
+
+    def _run_path(self, name: str) -> Path:
+        name = Path(name).name        # no path tricks
+        p = Path(self.cfg["recording"]["data_dir"]) / name
+        if not (p.exists() and p.suffix == ".npz"):
+            raise FileNotFoundError(name)
+        return p
+
+    # ------------------------------------------------------------ threads
+    def daq_loop(self) -> None:
+        dt = 1.0 / self.daq.rate
+        try:
+            self.daq.start()
+            while self.running:
+                t0, volts = self.daq.read_block()
+                n = volts.shape[0]
+                with self.lock:
+                    self.daq_time = t0 + n * dt
+                    self.daq_time_mono = time.monotonic()
+                    self.latest_volts = volts[-1]
+                    if self.state == WAITING:
+                        self._detect_ignition(t0, dt, volts)
+                    self._hist = np.vstack([self._hist, volts])[-int(self.daq.rate * 2):]
+                self.rec.write(t0, dt, volts)
+                self._telemetry(t0, dt, volts)
+        except Exception as e:
+            log.exception("DAQ failure")
+            self.daq_error = str(e)
+            with self.lock:
+                self.igniter.set(False)
+        finally:
+            try:
+                self.daq.stop()
+            except Exception:
+                pass
+
+    def _telemetry(self, t0: float, dt: float, volts: np.ndarray) -> None:
+        eng = volts_to_eng(volts, self.chans) - self.tare
+        self.latest_eng = eng[-1]
+        d = self.decim
+        # drop the remainder to keep decimation aligned (block is a multiple normally)
+        m = (eng.shape[0] // d) * d
+        if m == 0:
+            return
+        avg = eng[:m].reshape(-1, d, eng.shape[1]).mean(axis=1)
+        if self._tel_t0 is None:
+            self._tel_t0 = t0 + dt * (d - 1) / 2
+        self._tel_acc.append(avg)
+        total = sum(a.shape[0] for a in self._tel_acc)
+        if total >= self.tel_batch:
+            block = np.vstack(self._tel_acc)
+            self.send(P.Msg.TELEM, P.pack_telem(self._tel_t0, dt * d, block))
+            self._tel_acc = []
+            self._tel_t0 = None
+
+    def file_loop(self) -> None:
+        cs = int(self.cfg["radio"]["chunk_size"])
+        cache: tuple[Path, bytes] | None = None
+        while self.running:
+            try:
+                p, xfer, idx = self.file_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if cache is None or cache[0] != p:
+                cache = (p, p.read_bytes())
+            data = cache[1]
+            total = (len(data) + cs - 1) // cs
+            for i in idx:
+                if self.state != SAFE:
+                    break
+                if 0 <= i < total:
+                    self.send(P.Msg.FILE_CHUNK, P.pack_chunk(xfer, i, total,
+                                                             data[i * cs:(i + 1) * cs]))
+
+    def status(self) -> dict:
+        now = time.monotonic()
+        st = {
+            "state": self.state,
+            "cont": self.continuity_ok(),
+            "rec": self.rec.name if self.rec.active else "",
+            "rec_s": round(self.rec.n / self.daq.rate, 1) if self.rec.active else 0,
+            "t": round(self.now_daq(), 3),
+            "last_run": self.last_run,
+            "daq_err": self.daq_error or self.igniter.error,
+            "sim": self.simulate,
+            "rx_bad": self.dec.bad_frames,
+            "ign": bool(self.igniter.state),
+            "mode": "external" if self.external else "internal",
+            "sensors": {c["name"]: c["sensor"] for c in self.chans if c.get("sensor")},
+            "vals": [round(float(v), 3) for v in self.latest_eng],
+        }
+        if self.state == COUNTDOWN:
+            st["countdown"] = round(max(0.0, self.countdown_end - now), 1)
+        if self.state == WAITING:
+            st["wait_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.wait_start))
+        if self.state == ARMED:
+            st["arm_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.arm_time))
+        return st
+
+    def run(self) -> None:
+        self.running = True
+        threading.Thread(target=self.daq_loop, daemon=True, name="daq").start()
+        threading.Thread(target=self.file_loop, daemon=True, name="file").start()
+        status_dt = 1.0 / self.cfg["telemetry"]["status_hz"]
+        next_status = 0.0
+        log.info("stand node running (%s), channels: %s",
+                 "SIMULATOR" if self.simulate else "NI hardware", self.names)
+        try:
+            while self.running:
+                data = self.tx.read(0.02)
+                for fr in self.dec.feed(data) if data else []:
+                    self.last_hb = time.monotonic()
+                    if fr.type == P.Msg.CMD:
+                        ack = self.handle_cmd(fr.json())
+                        self.send_json(P.Msg.ACK, ack)
+                        if ack.get("cmd") in ("arm", "fire", "abort", "disarm"):
+                            self.send_json(P.Msg.STATUS, self.status())
+                self.tick()
+                if time.monotonic() >= next_status:
+                    self.send_json(P.Msg.STATUS, self.status())
+                    fast = self.state in (ARMED, COUNTDOWN, FIRING)
+                    next_status = time.monotonic() + (min(status_dt, 0.2) if fast else status_dt)
+        finally:
+            self.shutdown()
+
+    def shutdown(self) -> None:
+        self.running = False
+        try:
+            self.igniter.set(False)
+            self.igniter.close()
+        finally:
+            if self.rec.active:
+                self._finish_recording()
+            self.tx.close()
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description="Static fire stand node")
+    ap.add_argument("--config", default="config.toml")
+    ap.add_argument("--sim", action="store_true", help="simulate the DAQ and igniter")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = load_config(a.config)
+    node = StandNode(cfg, simulate=a.sim)
+    try:
+        node.run()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

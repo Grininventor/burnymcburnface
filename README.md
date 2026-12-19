@@ -1,0 +1,404 @@
+# Static Fire DAQ: NI USB-6008 / LabJack T7 + radio ignition
+
+Records solid-motor static fires with an NI USB-6008 (stand laptop) or a LabJack T7
+(stand laptop or Raspberry Pi), fires the igniter over a radio
+link from a ground station at a safe distance, shows live graphs, keeps a backup copy
+of the data on the station, and works out total impulse, Isp, thrust, pressure, c\*
+and Cf for each run.
+
+```
+ ┌──────────── STAND (near the motor) ───────────┐        radio        ┌────── STATION (safe distance) ──────┐
+ │ load cell ─ amp ─┐                             │                     │                                     │
+ │ pressure xducer ─┼─ 6008/T7 ─ USB ─ laptop/Pi ─┼── RFD900x / Wi-Fi ──┼─ laptop: staticfire.station (GUI)   │
+ │ continuity sense ┘   DIO ─ relay ─ igniter     │  ◄── commands       │   live plots · ARM/FIRE/ABORT       │
+ │                    staticfire.stand            │  ──► telemetry,     │   live backup · download · analysis │
+ │  (records full rate to disk, enforces safety)  │      run files      │                                     │
+ └────────────────────────────────────────────────┘                     └─────────────────────────────────────┘
+```
+
+| ![live](docs/station_live.png) | ![analysis](docs/station_analysis.png) |
+|---|---|
+
+## What it does
+
+**Stand node** (`python -m staticfire.stand`), on the computer next to the stand:
+- Streams all channels continuously from the USB-6008 (up to 10 kS/s total) or the
+  LabJack T7 (hardware-timed stream mode). Pick one with `daq.backend` in the config.
+- Writes every sample straight to disk as it arrives, so a crash or a motor CATO
+  that cuts power to the laptop loses at most the last 50 ms. Interrupted files are
+  repaired the next time the stand node starts.
+- Runs the firing state machine and **all the safety checks**. The station can only
+  send requests; the stand decides whether to act on them.
+- Sends decimated live data (default 50 Hz) and status to the station.
+- Serves the full-rate run files to the station over the radio after the test.
+
+**Ground station** (`python -m staticfire.station`):
+- Live graphs, stand state, radio link health, igniter continuity, recording status.
+- Motor info form (name, propellant mass, throat Ø, …) saved inside each run file.
+- Tare, ARM, FIRE (countdown), and ABORT (the big button, or **Esc** at any time).
+- **Live backup:** while the stand is recording, every telemetry packet is written to
+  `runs_station/<run>_live.csv`, so you keep a 50 Hz copy even if the stand is destroyed.
+- **Full-rate backup:** when the test ends, the full-rate `.npz` file is downloaded
+  automatically over the radio, checked with a CRC32, and opened in the Analysis tab.
+- Analysis tab: results table and plot, plus export to PNG/JSON/Markdown reports,
+  CSV, and a RASP `.eng` thrust curve for OpenRocket/RockSim.
+
+**Analysis** (`python -m staticfire.analysis run.npz --prop-g 120 --throat-mm 8`):
+
+| Output | How it's computed |
+|---|---|
+| Zero offset | Mean of the 1.5 s before the ignition command is subtracted from tare channels |
+| Burn window | Continuous region above *threshold* % of peak (default 5 %), bridging short chuffs |
+| Total impulse | ∫F dt over the burn (trapezoidal) |
+| Average thrust, peak, time to peak, burn time, action time (10 %) | from the thrust curve |
+| Isp | It / (m_prop · g₀), plus effective exhaust velocity It / m_prop |
+| Motor class | NAR letter + class fill %, designation e.g. `H150` |
+| Ignition delay | Time from the stand energising the igniter to the start of thrust |
+| Pressure | Peak, burn-average, ∫P dt |
+| c\* | ∫Pc dt · A_t / m_prop (needs the throat diameter and propellant mass) |
+| Cf | It / (∫Pc dt · A_t) |
+
+The pressure unit for c\*/Cf is taken from the channel unit (`Pa`, `kPa`, `bar`, `MPa`, `psi`).
+
+## Safety design
+
+Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE**
+
+- **ARM** only works if the radio link is up, the DAQ is healthy and continuity is good.
+  The station's ARM button also stays disabled until "range is clear" is ticked, and
+  that box unticks itself after every test. Arming starts recording, so you get a
+  pre-fire baseline.
+- **FIRE** must include a random key that came back in the ARM reply. A stale or
+  duplicated packet, or a second station, can't fire the motor.
+- **The countdown runs on the stand**, so radio lag can't shift T-0.
+- **Automatic disarm** if there is no radio traffic for `link_timeout_s` (default 3 s),
+  if nobody fires within `arm_timeout_s`, if continuity is lost, or if the DAQ fails.
+  If the station laptop crashes or the radio drops during the countdown, the motor
+  does **not** fire.
+- The igniter output is on for `pulse_s` (≤ 5 s) and only in the FIRING state. A guard
+  checked on every loop turns it off in any other state.
+- **ABORT** during the countdown goes back to SAFE. ABORT after ignition cuts the
+  igniter but keeps recording.
+
+> **Software is not a safety system on its own.** Wire a **physical arm key switch**
+> (or a removable shorting/safety plug) in series with the igniter supply, and only
+> insert it once everyone is back at the station. Use a separate battery for the
+> igniter. Follow your local laws and your club's or range's rules.
+
+## Using a separate ignition system
+
+Many teams keep firing and data acquisition fully separate. Set
+`igniter.mode = "external"` (on the stand; the station adapts automatically). Then:
+
+- This program **never drives any output**: no fire line is opened on the 6008 or T7.
+- The station's firing panel becomes **START TEST** (start recording and wait for
+  ignition) and **STOP RECORDING**. The FIRE button is gone. STOP only stops this
+  recording; it does **not** control your firing system.
+- Ignition is detected on the full-rate data, so the pre-ignition baseline is recorded:
+  - **Ignition sense channel** (best): an analog input that sees the firing voltage,
+    either across the igniter through a divider (e.g. 12 V through 10 kΩ / 3.3 kΩ gives
+    about 3 V) or a trigger output from your firing box. This gives the exact moment
+    the igniter was energised, so the ignition delay is measured too.
+  - **Thrust rise** (fallback, `detect_thrust_n`): triggers when thrust rises that much
+    above the recent baseline. No ignition delay in this case.
+- After ignition it records `post_fire_s` more, saves, and the station downloads and
+  analyses as usual. With no ignition within `arm_timeout_s`, or on STOP, the
+  recording is saved anyway, which is useful for hang-fires.
+- **A radio dropout does not stop the recording** in this mode, since your other system
+  may still fire.
+
+A sense divider connects the DAQ ground to the firing circuit. To keep the two systems
+fully isolated, feed the sense channel from an opto-coupler (opto LED + resistor across
+the igniter, opto transistor with a pull-up into the analog input).
+
+If your firing box has a remote "fire" input (contact closure), you can also stay in
+internal mode and wire the relay contacts to that input. This program's countdown and
+safety checks then trigger your box, while the box's own key and arming stay in charge.
+
+## Hardware notes
+
+### 0–10 V sensors and the sensor list
+The example configs are set up for amplified **0–10 V load cells (1, 5, 10, 20 and
+50 kN) and pressure transducers (250 and 400 bar)**. These connect straight to the 6008
+or the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
+
+- **Wiring:** use differential inputs, signal(+) to the + input and the sensor's
+  signal(−) or output ground to the − input. That avoids errors from voltage drop in
+  shared ground wires. Power the sensors from their own supply (usually 12–30 V, check
+  the datasheets). Neither DAQ can power them, so the stand needs a 24 V battery or a
+  boost converter.
+- **Sensor list:** every sensor you own is in `[sensors]` with its calibration. Each
+  channel lists which sensors can be fitted. The station shows a **Sensors fitted**
+  dropdown for each channel: pick the load cell and transducer before each test, then
+  press **Tare**. The stand applies that calibration, and the sensor name and
+  calibration are saved in the run file and shown in the report. You can only change
+  sensors while the stand is SAFE and not recording.
+- **Calibration:** the example values are nominal (capacity / 10 V). Replace them with
+  the numbers from each sensor's calibration sheet, or check with known weights and a
+  reference gauge.
+- **Pick the smallest load cell that covers your peak thrust** (with margin for
+  spikes). Resolution per DAQ count on the ±10 V range:
+
+  | Sensor | USB-6008 (12-bit, ~4.9 mV) | LabJack T7 |
+  |---|---|---|
+  | 1 kN | ~0.5 N | roughly 10× finer |
+  | 5 kN | ~2.4 N | |
+  | 10 kN | ~4.9 N | |
+  | 20 kN | ~9.8 N | |
+  | 50 kN | ~24 N | |
+  | 250 bar | ~0.12 bar | |
+  | 400 bar | ~0.2 bar | |
+
+  A 50 kN cell on the 6008 is coarse for small motors. That's another reason for the T7.
+- In external ignition mode the thrust trigger adapts to the noise, so a large, coarse
+  load cell won't trigger on noise. It uses at least 8× the baseline noise, or
+  `detect_thrust_n`, whichever is larger.
+
+### NI USB-6008
+- Analog in: 12-bit, 10 kS/s **aggregate**. With 3 channels, use up to ~3 kS/s per channel.
+  2 kS/s is plenty for motors burning longer than about 0.5 s.
+- Differential mode (`terminal = "diff"`) pairs ai0/ai4, ai1/ai5, ai2/ai6, ai3/ai7, with
+  ranges from ±1 V to ±20 V. RSE mode is ±10 V only. Use differential for load cells.
+- Amplified load cells (like your 0–10 V ones) connect directly. A **bare** bridge load
+  cell (about 2 mV/V, ~20 mV full scale) does not: that's only ~40 counts on the ±1 V
+  range, so it needs an amplifier.
+- **Digital outputs at power-up:** the 6008 user guide says the DIO lines power up as
+  inputs pulled up to +5 V. That means an **active-HIGH** driver could switch on while
+  the 6008 is plugged in or re-enumerating. Use an **active-LOW** relay or opto module
+  (`active_low = true`, the default) so a pulled-up line means OFF. Before connecting an
+  igniter, measure your board with a multimeter or test lamp while plugging and
+  unplugging the USB cable.
+- The 6008 DIO can only source/sink a few mA, so always drive an opto-isolated relay
+  module or a logic-level MOSFET driver. Never drive the igniter directly.
+
+### LabJack T7 (and Raspberry Pi)
+Use `config.t7.example.toml` as the starting point.
+- Channels are `AIN0`..`AIN13`. `terminal = "diff"` pairs AIN0/AIN1, AIN2/AIN3, … and
+  needs the even channel (AIN0, AIN2, …). `"rse"` is single-ended against GND.
+- Ranges are ±10, ±1, ±0.1 and ±0.01 V. Your 0–10 V sensors use ±10 V. (The high-gain
+  ranges would let a bare, unamplified load-cell bridge be wired straight in; LabJack's
+  stream-mode tables list the maximum rate for each range.)
+- **Fire line** (`fire_line = "FIO0"`): T7 digital I/O is 3.3 V. Most cheap relay modules
+  are 5 V and active-low, and a 3.3 V "high" may not fully switch their opto-coupler off.
+  So by default the T7 runs the line **open-drain** (`open_drain = true`): OFF = line
+  floating (input), ON = line pulled LOW. As with the 6008, **check the line on your
+  unit with a multimeter or test lamp** while the T7 powers up, reconnects and the
+  stand program starts and stops, before an igniter is ever connected.
+- The continuity sense node goes above 5 V while the relay is closed. Keep the igniter
+  battery at 12 V or below, so the node stays inside the ±10 V input range.
+- If the USB link hiccups, LJM marks the lost samples; they are stored as gaps (NaN) and
+  interpolated in the analysis. A T7 disconnect shows as a hardware error on the station
+  and disarms the stand.
+
+### Fire circuit
+```
+ Igniter battery (+) ── ARM KEY SWITCH ── relay NO contact ──┬── igniter ── battery (−)
+                                                            │
+ 6008 P0.0 ──► relay module IN (active-low, opto-isolated)  │
+ 6008 +5V/GND ──► relay module VCC/GND                      │
+                                                            │
+ Continuity sense:   +5 V ── 2.2 kΩ ──●── 2.2 kΩ ───────────┘   (● → ai2+, ai2− → battery −)
+```
+With the igniter connected, the sense node sits at about 2.5 V (window 1.5–3.5 V). With
+the igniter open it reads 5 V, and with the sense line shorted it reads 0 V. The test
+current is about 1 mA, far below any igniter's no-fire current. Tie the 6008 ground to
+the igniter battery's negative terminal so the reading has a reference. When the relay
+closes, the sense node goes above 5 V, which the 6008 can tolerate on the ±10 V range.
+
+### Other sensor types
+- 0.5–4.5 V ratiometric pressure sensors: `offset_v = 0.5`, `scale = full_scale / 4.0`,
+  powered from a clean 5 V supply.
+- 4–20 mA transmitters: add a precision shunt resistor (e.g. 250 Ω gives 1–5 V), then
+  `offset_v = 1.0`, `scale = full_scale / 4.0`.
+
+### Radio link
+The software talks to any radio that looks like a serial port or a network link.
+
+| Radio | Type | Good for |
+|---|---|---|
+| **XBee 3** (2.4 GHz) | serial | **Used in the T7 example config**, see "XBee 3 setup" below. Reliable, ~1 km line of sight with external antennas, no duty-cycle limits in Europe. |
+| **RFD868x** (EU/UK) / **RFD900x** (US, AU) | serial, up to 1 W, 2 antennas | Robust all-rounder: robust two-way link, ranges far beyond a test site, simple to set up. Live data fine; a full-rate file takes a few minutes. |
+| **Holybro SiK V3** (433 or 915 MHz, 100 mW) and other SiK radios | serial | Cheap and easy, fine for a few hundred metres. Same software settings as the RFD. |
+| **Point-to-point Wi-Fi bridge** (e.g. a pair of Ubiquiti NanoStation/LiteBeam) | Ethernet/UDP | Very fast: full-rate files arrive in seconds, and you can SSH into the stand Pi. Needs line of sight and a 24 V PoE supply at the stand. Use `type = "udp"`. |
+| LoRa UART modules (e.g. Ebyte E22) | serial | Very long range but slow. Lower `telemetry.rate_hz` to ~5–10 and expect long full-rate downloads; rely on the live backup. |
+
+- **Use a band that's legal where you are.** In Europe: 2.4 GHz (max 20 dBm EIRP), or
+  868 MHz, whose higher-power sub-band only allows ~10 % transmit time, a poor fit
+  for continuous live data; 915 MHz is not allowed. In the US/Australia, use
+  900/915 MHz. 2.4/5 GHz Wi-Fi is fine everywhere within normal power limits.
+- For SiK-type radios (RFD and Holybro), set `baud = 57600` and `max_bytes_per_s` to
+  about 4000–5000 at the default 64 kbps air rate. Keep the antennas vertical, and get
+  the stand antenna up off the ground and away from the motor and metal.
+- Test the range at the site before the first fire: with the stand armed and no
+  igniter connected, walk to the station position and check that the link holds. If it
+  drops for more than `link_timeout_s`, the stand disarms (internal mode).
+- Every packet is framed (COBS) and checked with CRC16. Commands are retried until
+  acknowledged and are never run twice. File downloads re-request missing chunks and
+  verify the whole file with CRC32. The test suite runs a full fire, download and
+  analysis over a simulated link that drops 5 % of packets and corrupts 2 % (also passes
+  at 15 % loss: `SF_TEST_LOSS=0.15`).
+- Rough data budget: 3 channels at 2 kS/s give about 26 kB per second of recording, so a
+  30 s run is about 0.8 MB and takes ~3 min to download over a SiK radio. The 50 Hz live
+  backup arrives during the test anyway.
+
+### XBee 3 setup
+`config.t7.example.toml` is set up for a pair of **Digi XBee 3 (2.4 GHz)** modules in
+transparent mode, which the software treats as a plain serial cable.
+
+**Hardware:** 2 × XBee 3 with an external-antenna connector (U.FL or RP-SMA, not the
+PCB-antenna version) plus 2.4 GHz dipole antennas, and 2 × USB adapter boards (e.g.
+Digi XBIB-CU, SparkFun XBee Explorer USB). One goes on the Pi, one on the station.
+In Europe keep total power within 20 dBm EIRP: the standard XBee 3 (+8 dBm) is well
+inside that; with a higher-power PRO version, lower `PL` to allow for antenna gain.
+
+**Configure both modules in Digi XCTU** (free, Windows/macOS/Linux):
+
+| Setting | Value | Why |
+|---|---|---|
+| Firmware | **802.15.4** function set, same version on both | Simple point-to-point link. Modules usually ship with Zigbee firmware. |
+| `CH` | same on both, e.g. `C` | radio channel |
+| `ID` | same on both, pick a random value, e.g. `5F1E` | network ID |
+| `MY` | `FFFE` | use the factory 64-bit addresses |
+| `DH` / `DL` | each module: the **other** module's `SH` / `SL` | unicast, so every packet is acknowledged and retried. Broadcast (`DL = FFFF`) has no retries. |
+| `AP` | `0` | transparent mode |
+| `BD` | `7` (115200 baud) | must match `baud` in the config |
+| `EE` / `KY` | `1` / the same 128-bit key on both | encrypts the link so no other radio can talk to your stand |
+| `D7` | `1` (CTS), optional | hardware flow control; then set `rtscts = true` if your USB board wires CTS/RTS |
+
+Click **Write** on each module. Check the link in XCTU's console: text typed on one
+module should appear on the other. Then set the port names in the config: on the Pi
+`/dev/ttyUSB0`, on a Mac `/dev/tty.usbserial-…`, on Windows the `COM` port shown in
+Device Manager.
+
+`max_bytes_per_s = 6000` keeps the XBee's buffer from overflowing; a 30 s run then
+downloads in about 2–3 minutes. If the station log shows a download needing many
+retries, lower it; if the link is clean and you set up flow control, try raising it.
+
+## Installation
+
+### Stand: Raspberry Pi + LabJack T7
+1. Raspberry Pi OS (64-bit) on a Pi 4 or 5. Power it from a good power bank or a 12 V
+   battery with a 5 V / 3 A converter.
+2. Install LabJack's **LJM library for Linux ARM** from labjack.com (it includes the
+   USB rules). Plug in the T7 and check it is found, e.g. with LabJack's Kipling.
+3. Copy this folder to the Pi, then:
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements-stand-t7.txt
+   cp config.t7.example.toml config.toml        # edit channels, radio port
+   sudo usermod -aG dialout $USER                # serial radio access, then log out/in
+   ```
+4. Dry run with no igniter connected: `.venv/bin/python -m staticfire.stand --config config.toml`
+5. Start it automatically at boot, so there's no screen or keyboard at the stand: edit
+   the paths and user in `docs/staticfire-stand.service`, then
+   ```bash
+   sudo cp docs/staticfire-stand.service /etc/systemd/system/
+   sudo systemctl enable --now staticfire-stand
+   journalctl -u staticfire-stand -f              # watch its log
+   ```
+   It always starts in SAFE, so restarting it after a crash is safe.
+6. Record to a USB stick or SSD if you can (`recording.data_dir`); SD cards don't like
+   sudden power loss.
+
+### Stand: laptop + NI USB-6008
+Windows is the safe choice. The NI-DAQmx driver is not available
+on macOS. NI ships a Linux driver too, but check that it supports the USB-6008 before
+relying on it.
+1. Install the **NI-DAQmx** driver from ni.com. Check that the 6008 shows up in
+   NI MAX as `Dev1`.
+2. Install Python 3.11+, then: `pip install -r requirements-stand-6008.txt`
+3. Copy `config.example.toml` to `config.toml`.
+
+A LabJack T7 also works on a laptop (Windows, macOS or Linux): install LJM from
+labjack.com and use the T7 config.
+
+### Station (Windows, macOS or Linux)
+`pip install -r requirements-station.txt`, and use **the same config file as the stand**
+(the station reads the channel names and units from it). Only the radio port names
+differ between the two machines.
+
+## Mac apps
+
+Two apps can be built for macOS, so you can test without a terminal:
+
+- **Static Fire Station.app**: the ground station GUI.
+- **Static Fire Stand Simulator.app**: a simulated stand (no hardware) with a small
+  status and log window. Run both at once for a complete test on one Mac.
+
+Build them (about a minute; the results land in `dist/`):
+```bash
+.venv/bin/pip install -r requirements-station.txt pyinstaller
+packaging/build_mac.sh
+```
+
+Both apps use **`~/Documents/StaticFire/config.toml`**. It's created from
+`config.example.toml` on first launch, which talks over UDP on this Mac, so the two
+apps find each other straight away. Run data goes to `runs_stand/` and `runs_station/`
+next to that config. To use the XBee radios, edit that file (the station's
+**File → Open config file**), set `[radio]` as in `config.t7.example.toml`, and
+restart the app.
+
+Notes:
+- The first launch of the station is slow (10–20 s) while matplotlib builds its font
+  cache.
+- The apps are built for this Mac's processor (Apple Silicon or Intel) and aren't
+  notarised. On another Mac, right-click → **Open** the first time to get past
+  Gatekeeper.
+- The real stand (6008 or T7) isn't packaged as an app: on the Pi it runs headless as
+  a service (see Installation). `python -m staticfire.stand_gui --config config.toml`
+  gives it the same status window on a desktop computer.
+
+## Running
+
+```bash
+# Try everything on one computer with the simulator (no hardware needed)
+cp config.example.toml config.toml
+python -m staticfire.stand --config config.toml --sim      # terminal 1
+python -m staticfire.station --config config.toml          # terminal 2
+```
+
+```bash
+# Real test
+python -m staticfire.stand --config config.toml            # on the stand laptop
+python -m staticfire.station --config config.toml          # at the station
+```
+
+Test procedure in the GUI:
+1. Check that the radio shows OK. Under **Sensors fitted**, pick the load cell and
+   pressure transducer on the stand. With the motor not loaded, press **Tare sensors**.
+2. Fill in the motor info, especially propellant mass and throat Ø.
+3. Connect the igniter and confirm continuity shows **OK**.
+4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
+5. Press **FIRE** and confirm. Watch the countdown; **Esc / ABORT** stops it.
+6. About 20 s after ignition (`post_fire_s`), the stand stops recording. The station
+   then downloads the file and shows the analysis.
+7. **Before you approach the stand,** pull the arm key and wait the hang-fire time your
+   range requires.
+
+Re-analyse any run later:
+```bash
+python -m staticfire.analysis runs_station/run_20261219_110851.npz --prop-g 120 --throat-mm 8
+python -m staticfire.station --config config.toml --analyse runs_station/run_xxx.npz
+```
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
+| `staticfire/runfile.py` | crash-safe recorder, `.npz` run format, CSV import/export |
+| `staticfire/protocol.py` | COBS + CRC16 framing, message types |
+| `staticfire/transport.py` | serial / UDP transports with rate limiting |
+| `staticfire/station_client.py` | station link logic: commands, live backup, downloads |
+| `staticfire/station.py` | PyQt6 + pyqtgraph ground station GUI |
+| `staticfire/analysis.py` | performance analysis, plots, reports, `.eng` export |
+| `tests/test_system.py` | protocol tests + simulated end-to-end fires over a lossy link |
+| `tests/test_backends.py` | 6008 and T7 backends against fake drivers (config, fire line, lost samples) |
+| `config.example.toml` / `config.t7.example.toml` | starting configs for the 6008 / the T7 |
+| `docs/staticfire-stand.service` | systemd unit to start the stand node at boot on a Pi |
+| `staticfire/stand_gui.py` | status/log window around the stand node (used by the simulator app) |
+| `staticfire/appsupport.py` | config location for the Mac apps (`~/Documents/StaticFire`) |
+| `packaging/` | Mac app entry points and `build_mac.sh` |
+
+Run the tests with: `pip install pytest && python -m pytest tests`

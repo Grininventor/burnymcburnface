@@ -1,0 +1,202 @@
+"""Configuration loading (TOML) with defaults and sanity checks."""
+from __future__ import annotations
+
+import copy
+import tomllib
+from pathlib import Path
+
+DEFAULTS: dict = {
+    "daq": {
+        "backend": "ni6008",      # "ni6008" or "labjack_t7"
+        "device": "",             # NI: "Dev1"; T7: serial number, IP or "ANY"
+        "connection": "ANY",      # T7 only: "USB", "ETHERNET", "WIFI" or "ANY"
+        "rate_hz": 1000,          # per channel
+        "block_s": 0.05,          # read chunk size
+        "resolution_index": 0,    # T7 only: 0 = default for stream
+        "settling_us": 0,         # T7 only: 0 = automatic
+    },
+    "channels": [],
+    "sensors": {},                # named calibrations, selectable per test
+    "igniter": {
+        "mode": "internal",       # "internal": this program fires the igniter
+                                  # "external": a separate firing system does; we only record
+        "ignition_sense_channel": "",   # external mode: AI channel that sees the firing voltage
+        "ignition_sense_v": 2.0,  # ... ignition when that channel exceeds this (volts)
+        "detect_thrust_n": 10.0,  # external mode: also trigger on a thrust rise (0 = off)
+        "fire_line": "Dev1/port0/line0",
+        "active_low": True,       # see README: 6008 DIO lines power up pulled HIGH
+        "pulse_s": 1.0,
+        "continuity_channel": "",  # name of an AI channel, "" = no continuity check
+        "continuity_min_v": 0.5,
+        "continuity_max_v": 4.5,
+    },
+    "safety": {
+        "arm_timeout_s": 180,
+        "link_timeout_s": 3.0,
+        "countdown_s": 10,
+        "require_continuity": True,
+    },
+    "recording": {
+        "data_dir": "runs_stand",
+        "post_fire_s": 20,
+        "max_record_s": 600,
+    },
+    "telemetry": {
+        "rate_hz": 50,
+        "batch": 5,
+        "status_hz": 2,
+    },
+    "radio": {
+        "type": "udp",
+        "port": 5760,
+        "stand_host": "127.0.0.1",
+        "bind_host": "0.0.0.0",
+        "stand_port": "/dev/ttyUSB0",
+        "station_port": "COM3",
+        "baud": 57600,
+        "rtscts": False,
+        "max_bytes_per_s": None,
+        "chunk_size": 180,
+    },
+    "station": {
+        "data_dir": "runs_station",
+        "plot_window_s": 30,
+    },
+    "analysis": {
+        "thrust_channel": "thrust",
+        "pressure_channel": "pressure",
+        "burn_threshold_pct": 5.0,
+        "smooth_ms": 0,
+    },
+}
+
+USB6008_MAX_AGGREGATE = 10_000
+T7_MAX_AGGREGATE = 100_000
+NI6008_DIFF_RANGES = (1.0, 1.25, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0)
+T7_RANGES = (10.0, 1.0, 0.1, 0.01)
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_config(path: str | Path | None) -> dict:
+    user = {}
+    if path:
+        with open(path, "rb") as f:
+            user = tomllib.load(f)
+    cfg = _merge(DEFAULTS, user)
+    # relative data folders live next to the config file (matters for the
+    # Mac apps, whose working directory is "/")
+    if path:
+        base = Path(path).resolve().parent
+        for sect in ("recording", "station"):
+            d = Path(cfg[sect]["data_dir"]).expanduser()
+            cfg[sect]["data_dir"] = str(d if d.is_absolute() else base / d)
+    cfg["_config_path"] = str(Path(path).resolve()) if path else ""
+    if cfg["radio"].get("max_bytes_per_s") in (0, "", None):
+        cfg["radio"]["max_bytes_per_s"] = None
+    validate(cfg)
+    return cfg
+
+
+def apply_sensor(chan: dict, name: str, lib: dict) -> None:
+    """Give a channel the calibration of one sensor from the [sensors] library."""
+    sen = lib[name]
+    for k in ("scale", "unit"):
+        if k not in sen:
+            raise ValueError(f"sensor {name!r} needs '{k}'")
+    chan["sensor"] = name
+    chan["unit"] = sen["unit"]
+    chan["scale"] = float(sen["scale"])
+    chan["offset_v"] = float(sen.get("offset_v", 0.0))
+    chan["sensor_info"] = dict(sen)
+
+
+def validate(cfg: dict) -> None:
+    chans = cfg["channels"]
+    if not chans:
+        raise ValueError("config needs at least one [[channels]] entry")
+    names = [c["name"] for c in chans]
+    if len(set(names)) != len(names):
+        raise ValueError("channel names must be unique")
+    lib = cfg["sensors"]
+    for c in chans:
+        if c.get("sensor"):
+            c.setdefault("sensors", [c["sensor"]])
+            if c["sensor"] not in c["sensors"]:
+                c["sensors"].append(c["sensor"])
+            for n in c["sensors"]:
+                if n not in lib:
+                    raise ValueError(f"{c['name']}: sensor {n!r} is not in [sensors]")
+            apply_sensor(c, c["sensor"], lib)
+        c.setdefault("unit", "V")
+        c.setdefault("terminal", "diff")
+        c.setdefault("range_v", 10.0)
+        c.setdefault("scale", 1.0)       # engineering units per volt
+        c.setdefault("offset_v", 0.0)    # volts reading at zero load
+        c.setdefault("tare", False)      # zero against pre-fire baseline
+        c.setdefault("plot", True)
+    d = cfg["daq"]
+    backend = d["backend"]
+    agg = d["rate_hz"] * len(chans)
+    if backend == "ni6008":
+        d["device"] = d["device"] or "Dev1"
+        if agg > USB6008_MAX_AGGREGATE:
+            raise ValueError(
+                f"{len(chans)} channels x {d['rate_hz']} Hz = {agg} S/s exceeds "
+                f"the USB-6008 limit of {USB6008_MAX_AGGREGATE} S/s")
+        for c in chans:
+            if not c["physical"].lower().startswith("ai"):
+                raise ValueError(f"{c['name']}: 6008 channels are ai0..ai7")
+            r = float(c["range_v"])
+            ok = NI6008_DIFF_RANGES if c["terminal"].lower() == "diff" else (10.0,)
+            if r not in ok:
+                raise ValueError(f"{c['name']}: 6008 {c['terminal']} range must be one of "
+                                 f"{ok} V, got {r}")
+    elif backend == "labjack_t7":
+        d["device"] = d["device"] or "ANY"
+        if agg > T7_MAX_AGGREGATE:
+            raise ValueError(f"{agg} S/s exceeds the T7 stream limit of {T7_MAX_AGGREGATE}")
+        for c in chans:
+            if not c["physical"].upper().startswith("AIN"):
+                raise ValueError(f"{c['name']}: T7 channels are AIN0..AIN13")
+            if float(c["range_v"]) not in T7_RANGES:
+                raise ValueError(f"{c['name']}: T7 range must be one of {T7_RANGES} V")
+            if float(c["range_v"]) <= 0.01 and agg > 5000:
+                # high-gain ranges settle slowly; LabJack's stream tables give the limits
+                import logging
+                logging.getLogger("config").warning(
+                    "%s uses the +-%s V range at %d S/s total: check the T7 stream-mode "
+                    "noise/rate table; high gain may need a lower rate",
+                    c["name"], c["range_v"], agg)
+        if cfg["igniter"]["mode"] == "internal" and \
+                not cfg["igniter"]["fire_line"].upper()[:3] in ("FIO", "EIO", "CIO", "MIO"):
+            raise ValueError("for the T7, igniter.fire_line must be like \"FIO0\"")
+    else:
+        raise ValueError(f"daq.backend must be 'ni6008' or 'labjack_t7', got {backend!r}")
+    ig = cfg["igniter"]
+    if ig["mode"] not in ("internal", "external"):
+        raise ValueError("igniter.mode must be 'internal' or 'external'")
+    sc = ig["ignition_sense_channel"]
+    if sc and sc not in names:
+        raise ValueError(f"ignition_sense_channel {sc!r} is not a defined channel")
+    if ig["mode"] == "external":
+        cfg["safety"]["require_continuity"] = False
+        if not sc and not (ig["detect_thrust_n"] > 0
+                           and cfg["analysis"]["thrust_channel"] in names):
+            raise ValueError("external ignition mode needs an ignition_sense_channel "
+                             "and/or detect_thrust_n > 0 with a thrust channel")
+    cc = cfg["igniter"]["continuity_channel"]
+    if cc and cc not in names:
+        raise ValueError(f"continuity_channel {cc!r} is not a defined channel")
+    if cfg["safety"]["require_continuity"] and not cc:
+        cfg["safety"]["require_continuity"] = False
+    if cfg["igniter"]["pulse_s"] > 5:
+        raise ValueError("igniter pulse_s > 5 s is not allowed")

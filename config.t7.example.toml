@@ -1,0 +1,153 @@
+# Static fire DAQ configuration. Use the SAME file on the stand and station
+# computers (only the radio port names differ per machine).
+
+# Config for a LabJack T7, e.g. on a Raspberry Pi at the stand, with XBee 3 radios.
+
+[daq]
+backend    = "labjack_t7"
+device     = "ANY"       # T7 serial number or IP address, or "ANY" for the first found
+connection = "ANY"       # "USB", "ETHERNET", "WIFI" (T7-Pro) or "ANY"
+rate_hz    = 2000        # per channel (stream mode)
+block_s    = 0.05
+resolution_index = 0     # 0 = stream default; higher = less noise, slower
+settling_us      = 0     # 0 = automatic
+
+# --------------------------------------------------------------- sensor library
+# Every sensor you own, with its calibration. The station shows a dropdown for
+# each channel listing its `sensors`, so you pick the one fitted before a test.
+# value = (V - offset_v) * scale.  For 0-10 V transmitters: scale = capacity / 10 V.
+# Replace these nominal values with the numbers from each sensor's calibration
+# sheet (or your own calibration with known weights / a reference gauge).
+# Extra keys (serial, cal_date, ...) are saved with every run.
+
+[sensors.LC-1kN]
+unit     = "N"
+scale    = 100.0      # 1000 N / 10 V
+offset_v = 0.0
+
+[sensors.LC-5kN]
+unit     = "N"
+scale    = 500.0
+offset_v = 0.0
+
+[sensors.LC-10kN]
+unit     = "N"
+scale    = 1000.0
+offset_v = 0.0
+
+[sensors.LC-20kN]
+unit     = "N"
+scale    = 2000.0
+offset_v = 0.0
+
+[sensors.LC-50kN]
+unit     = "N"
+scale    = 5000.0
+offset_v = 0.0
+
+[sensors.P-250bar]
+unit     = "bar"
+scale    = 25.0       # 250 bar / 10 V
+offset_v = 0.0
+
+[sensors.P-400bar]
+unit     = "bar"
+scale    = 40.0
+offset_v = 0.0
+
+# --------------------------------------------------------------- channels
+# physical : AIN0..AIN13
+# terminal : "diff" uses AINn(+)/AIN(n+1)(-) and needs an EVEN n (AIN0, AIN2, ...)
+#            "rse"  single-ended against GND
+# range_v  : 10, 1, 0.1 or 0.01. 0-10 V sensors use 10.
+# 0-10 V sensors: "diff" with signal(+) on AINn and signal(-)/GND on AIN(n+1).
+# tare     : zero against the pre-fire baseline (analysis, and the Tare button)
+
+[[channels]]
+name     = "thrust"
+physical = "AIN0"         # AIN0(+) / AIN1(-)
+terminal = "diff"
+range_v  = 10.0
+tare     = true
+sensors  = ["LC-1kN", "LC-5kN", "LC-10kN", "LC-20kN", "LC-50kN"]
+sensor   = "LC-5kN"       # default; choose in the station before each test
+
+[[channels]]
+name     = "pressure"
+physical = "AIN2"         # AIN2(+) / AIN3(-)
+terminal = "diff"
+range_v  = 10.0
+tare     = true           # gauge sensor: zero = chamber at atmospheric before ignition
+sensors  = ["P-250bar", "P-400bar"]
+sensor   = "P-250bar"
+
+[[channels]]
+name     = "continuity"   # sense node of the continuity divider (see README)
+unit     = "V"
+physical = "AIN4"
+terminal = "rse"
+range_v  = 10.0
+scale    = 1.0
+offset_v = 0.0
+plot     = false
+
+# --------------------------------------------------------------- igniter
+[igniter]
+# mode = "internal": this program fires the igniter (fire_line, countdown, ...).
+# mode = "external": a SEPARATE firing system fires the motor. This program never
+#   drives an output; START TEST records and waits, and ignition is detected from
+#   ignition_sense_channel (exact ignition time) and/or a thrust rise.
+mode                   = "internal"
+ignition_sense_channel = ""     # e.g. "ign_sense": an AI channel defined above
+ignition_sense_v       = 2.0    # ignition when that channel goes above this (volts)
+detect_thrust_n        = 10.0   # also trigger when thrust rises this much (0 = off)
+fire_line          = "FIO0"
+active_low         = true     # relay module that switches ON when input is LOW
+open_drain         = true     # OFF = line left floating (input), ON = pulled LOW.
+                              # Needed for 5 V relay modules on the T7's 3.3 V I/O.
+pulse_s            = 1.0      # how long the igniter is energised
+continuity_channel = "continuity"   # "" to disable
+continuity_min_v   = 1.5      # igniter present when the reading is in this window
+continuity_max_v   = 3.5      # (open circuit reads ~5 V, shorted sense line ~0 V)
+
+[safety]
+arm_timeout_s      = 180      # auto-disarm if not fired within this time
+link_timeout_s     = 3.0      # auto-disarm if no radio traffic for this long
+countdown_s        = 10       # countdown runs on the STAND after FIRE
+require_continuity = true
+
+[recording]
+data_dir    = "runs_stand"    # better on a USB stick/SSD than the Pi SD card
+post_fire_s = 20              # keep recording after ignition, then auto-stop
+max_record_s = 600
+
+[telemetry]
+rate_hz   = 50                # live data rate sent over the radio
+batch     = 5                 # samples per radio packet
+status_hz = 2
+
+# --------------------------------------------------------------- radio
+# XBee 3 pair in transparent mode (see README "XBee 3 setup").
+[radio]
+type            = "serial"
+stand_port      = "/dev/ttyUSB0"              # XBee on the stand Pi
+station_port    = "/dev/tty.usbserial-XXXX"   # Mac; COM3 on Windows, /dev/ttyUSB0 on Linux
+baud            = 115200        # must match the XBee's BD setting (BD = 7)
+rtscts          = false         # true if the USB adapter passes CTS/RTS and D7 = 1
+max_bytes_per_s = 6000          # keeps the XBee's serial buffer from overflowing
+chunk_size      = 180           # file download chunk size
+# For testing on one machine without radios, use instead:
+#   type = "udp"   (with port / stand_host below)
+port            = 5760
+stand_host      = "127.0.0.1"
+bind_host       = "0.0.0.0"
+
+[station]
+data_dir      = "runs_station"
+plot_window_s = 30
+
+[analysis]
+thrust_channel     = "thrust"
+pressure_channel   = "pressure"
+burn_threshold_pct = 5.0
+smooth_ms          = 0

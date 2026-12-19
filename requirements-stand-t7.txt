@@ -1,0 +1,3 @@
+numpy>=1.24
+pyserial>=3.5
+labjack-ljm>=1.21  # also needs the LJM library from labjack.com (incl. Linux ARM for the Pi)

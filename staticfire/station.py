@@ -1,0 +1,615 @@
+"""Ground station GUI.
+
+    python -m staticfire.station --config config.toml
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import pyqtgraph as pg
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from .analysis import analyze, plot as plot_analysis, summary_rows, write_report
+from .config import load_config
+from .runfile import export_csv, load_run
+from .station_client import CommandError, StationClient
+
+STATE_COLORS = {
+    "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
+    "FIRING": "#c0392b", "POSTFIRE": "#7d3c98", "NO LINK": "#566573",
+    "WAITING": "#ba4a00",
+}
+PLOT_COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
+               "#95a5a6"]
+
+
+class Bridge(QtCore.QObject):
+    """Moves client callbacks (radio thread) onto the Qt thread."""
+    status = QtCore.pyqtSignal(dict)
+    telem = QtCore.pyqtSignal(object, object)
+    event = QtCore.pyqtSignal(dict)
+    result = QtCore.pyqtSignal(str, object, object)     # tag, value, error
+    progress = QtCore.pyqtSignal(int, int)
+
+
+def big_button(text: str, color: str, height: int = 48) -> QtWidgets.QPushButton:
+    b = QtWidgets.QPushButton(text)
+    b.setMinimumHeight(height)
+    b.setStyleSheet(
+        f"QPushButton{{background:{color};color:white;font-weight:bold;font-size:15px;"
+        f"border-radius:6px}} QPushButton:disabled{{background:#7f8c8d;color:#ccc}}")
+    return b
+
+
+# =================================================================== Test tab
+
+class TestTab(QtWidgets.QWidget):
+    def __init__(self, cfg: dict, client: StationClient, bridge: Bridge, main):
+        super().__init__()
+        self.cfg, self.cl, self.br, self.main = cfg, client, bridge, main
+        self.chans = cfg["channels"]
+        self.plot_idx = [i for i, c in enumerate(self.chans) if c.get("plot", True)]
+        n = int(cfg["telemetry"]["rate_hz"] * cfg["station"]["plot_window_s"])
+        self.buf_t = deque(maxlen=n)
+        self.buf = [deque(maxlen=n) for _ in self.chans]
+        self.state = "NO LINK"
+        self.downloading = False
+        self._last_seen_run = None
+        self._pending: dict[str, int] = {}
+
+        root = QtWidgets.QHBoxLayout(self)
+        left = QtWidgets.QVBoxLayout()
+        root.addLayout(left, 0)
+
+        # ---- status header
+        self.state_lbl = QtWidgets.QLabel("NO LINK")
+        self.state_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.state_lbl.setMinimumHeight(70)
+        self.state_lbl.setMinimumWidth(330)
+        left.addWidget(self.state_lbl)
+        grid = QtWidgets.QGridLayout()
+        self.link_lbl = QtWidgets.QLabel()
+        self.cont_lbl = QtWidgets.QLabel()
+        self.rec_lbl = QtWidgets.QLabel()
+        self.ign_lbl = QtWidgets.QLabel()
+        for i, (k, w) in enumerate([("Radio", self.link_lbl), ("Igniter continuity", self.cont_lbl),
+                                    ("Recording", self.rec_lbl), ("Fire output", self.ign_lbl)]):
+            grid.addWidget(QtWidgets.QLabel(k + ":"), i, 0)
+            grid.addWidget(w, i, 1)
+        left.addLayout(grid)
+
+        # ---- motor info
+        box = QtWidgets.QGroupBox("Motor / test info (saved with the run)")
+        form = QtWidgets.QFormLayout(box)
+        self.f_motor = QtWidgets.QLineEdit("Motor-01")
+        self.f_prop = self._spin(0, 100000, 1, " g", 120)
+        self.f_total = self._spin(0, 200000, 1, " g", 0)
+        self.f_throat = self._spin(0, 500, 0.01, " mm", 0)
+        self.f_dia = self._spin(0, 500, 1, " mm", 0)
+        self.f_len = self._spin(0, 5000, 1, " mm", 0)
+        self.f_notes = QtWidgets.QLineEdit()
+        for k, w in [("Motor name", self.f_motor), ("Propellant mass", self.f_prop),
+                     ("Loaded motor mass", self.f_total), ("Throat diameter", self.f_throat),
+                     ("Motor diameter", self.f_dia), ("Motor length", self.f_len),
+                     ("Notes", self.f_notes)]:
+            form.addRow(k, w)
+        left.addWidget(box)
+
+        # ---- sensor selection (channels with more than one sensor in [sensors])
+        self.sensor_boxes: dict[str, QtWidgets.QComboBox] = {}
+        multi = [c for c in self.chans if len(c.get("sensors", [])) > 1]
+        if multi:
+            sbx = QtWidgets.QGroupBox("Sensors fitted (sets the calibration)")
+            sf = QtWidgets.QFormLayout(sbx)
+            for c in multi:
+                cb = QtWidgets.QComboBox()
+                cb.addItems(c["sensors"])
+                cb.setCurrentText(c["sensor"])
+                cb.currentTextChanged.connect(
+                    lambda name, ch=c["name"]: self.set_sensor(ch, name))
+                sf.addRow(c["name"], cb)
+                self.sensor_boxes[c["name"]] = cb
+            left.addWidget(sbx)
+
+        # ---- controls
+        row = QtWidgets.QHBoxLayout()
+        self.b_tare = QtWidgets.QPushButton("Tare sensors")
+        self.b_rec = QtWidgets.QPushButton("Start recording")
+        row.addWidget(self.b_tare)
+        row.addWidget(self.b_rec)
+        left.addLayout(row)
+
+        sbox = QtWidgets.QGroupBox("Firing")
+        self.sbox = sbox
+        sl = QtWidgets.QVBoxLayout(sbox)
+        self.chk_clear = QtWidgets.QCheckBox("Range is clear, everyone at a safe distance")
+        sl.addWidget(self.chk_clear)
+        row = QtWidgets.QHBoxLayout()
+        self.b_arm = big_button("ARM", "#d68910")
+        self.b_fire = big_button(f"FIRE ({cfg['safety']['countdown_s']} s countdown)", "#c0392b")
+        row.addWidget(self.b_arm)
+        row.addWidget(self.b_fire)
+        sl.addLayout(row)
+        self.b_abort = big_button("ABORT / DISARM   [Esc]", "#17202a", 64)
+        sl.addWidget(self.b_abort)
+        self.ext_note = QtWidgets.QLabel(
+            "External ignition mode: fire with your own firing system.\n"
+            "STOP only stops this recording; it does NOT control the firing system.")
+        self.ext_note.setStyleSheet("color:#ba4a00;font-weight:bold")
+        self.ext_note.setWordWrap(True)
+        self.ext_note.hide()
+        sl.addWidget(self.ext_note)
+        self.mode = None
+        left.addWidget(sbox)
+
+        self.vals = QtWidgets.QLabel()
+        self.vals.setStyleSheet("font-family:monospace;font-size:13px")
+        left.addWidget(self.vals)
+
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(500)
+        left.addWidget(self.log, 1)
+
+        # ---- right: plots + runs
+        right = QtWidgets.QVBoxLayout()
+        root.addLayout(right, 1)
+        self.countdown_lbl = QtWidgets.QLabel("")
+        self.countdown_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.countdown_lbl.setStyleSheet("font-size:44px;font-weight:bold;color:#c0392b")
+        self.countdown_lbl.hide()
+        right.addWidget(self.countdown_lbl)
+        pg.setConfigOptions(antialias=True)
+        self.glw = pg.GraphicsLayoutWidget()
+        right.addWidget(self.glw, 1)
+        self.curves = {}
+        first = None
+        for k, i in enumerate(self.plot_idx):
+            c = self.chans[i]
+            p = self.glw.addPlot(row=k, col=0)
+            p.showGrid(x=True, y=True, alpha=0.3)
+            p.setLabel("left", f"{c['name']} [{c.get('unit', '')}]")
+            p.getAxis("left").enableAutoSIPrefix(False)
+            if first is None:
+                first = p
+            else:
+                p.setXLink(first)
+            self.curves[i] = p.plot(pen=pg.mkPen(PLOT_COLORS[k % len(PLOT_COLORS)], width=2))
+        if first is not None:
+            p.setLabel("bottom", "stand time [s]")
+
+        rbox = QtWidgets.QGroupBox("Runs on the stand computer")
+        rl = QtWidgets.QHBoxLayout(rbox)
+        self.runs = QtWidgets.QComboBox()
+        self.runs.setMinimumWidth(260)
+        self.b_refresh = QtWidgets.QPushButton("Refresh")
+        self.b_dl = QtWidgets.QPushButton("Download over radio")
+        self.chk_auto = QtWidgets.QCheckBox("Auto download + analyse after test")
+        self.chk_auto.setChecked(True)
+        self.prog = QtWidgets.QProgressBar()
+        for w in (self.runs, self.b_refresh, self.b_dl, self.prog, self.chk_auto):
+            rl.addWidget(w)
+        right.addWidget(rbox)
+
+        # ---- wiring
+        self.b_tare.clicked.connect(lambda: self.run_cmd("tare", lambda: self.cl.command("tare")))
+        self.b_rec.clicked.connect(self.toggle_rec)
+        self.b_arm.clicked.connect(self.do_arm)
+        self.b_fire.clicked.connect(self.do_fire)
+        self.b_abort.clicked.connect(self.do_abort)
+        self.b_refresh.clicked.connect(self.refresh_runs)
+        self.b_dl.clicked.connect(lambda: self.download(self.runs.currentText()))
+        QtGui.QShortcut(QtGui.QKeySequence("Escape"), self, activated=self.do_abort)
+
+        self.br.status.connect(self.on_status)
+        self.br.telem.connect(self.on_telem)
+        self.br.event.connect(self.on_event)
+        self.br.result.connect(self.on_result)
+        self.br.progress.connect(lambda a, b: (self.prog.setMaximum(b), self.prog.setValue(a)))
+
+        self.timer = QtCore.QTimer(self, interval=60, timeout=self.refresh)
+        self.timer.start()
+        self.refresh()
+
+    @staticmethod
+    def _spin(lo, hi, step, suffix, val):
+        s = QtWidgets.QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setSingleStep(step)
+        s.setDecimals(2 if step < 1 else 1)
+        s.setSuffix(suffix)
+        s.setValue(val)
+        return s
+
+    def meta(self) -> dict:
+        return {"motor": self.f_motor.text(), "prop_mass_g": self.f_prop.value(),
+                "total_mass_g": self.f_total.value(), "throat_mm": self.f_throat.value(),
+                "diameter_mm": self.f_dia.value(), "length_mm": self.f_len.value(),
+                "notes": self.f_notes.text()}
+
+    def say(self, text: str) -> None:
+        self.log.appendPlainText(time.strftime("%H:%M:%S ") + text)
+
+    # ------------------------------------------------------------ actions
+    def busy_sensor(self) -> bool:
+        return self._pending.get("set_sensors", 0) > 0
+
+    def run_cmd(self, tag: str, fn) -> None:
+        """Run a blocking client call in a worker thread."""
+        self._pending[tag] = self._pending.get(tag, 0) + 1
+
+        def work():
+            try:
+                self.br.result.emit(tag, fn(), None)
+            except Exception as e:
+                self.br.result.emit(tag, None, e)
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_sensor(self, ch: str, name: str) -> None:
+        if self.cl.status.get("sensors", {}).get(ch) == name:
+            return
+        self.run_cmd("set_sensors", lambda: self.cl.command("set_sensors", sensors={ch: name}))
+
+    def toggle_rec(self):
+        # act on what the button said when it was clicked, not on a status
+        # update that may have arrived a moment later
+        if self.b_rec.text().startswith("Stop"):
+            self.run_cmd("rec_stop", lambda: self.cl.command("rec_stop"))
+        else:
+            meta = self.meta()
+            self.run_cmd("rec_start", lambda: self.cl.command("rec_start", meta=meta))
+
+    def do_arm(self):
+        meta = self.meta()
+        if not meta["prop_mass_g"]:
+            if QtWidgets.QMessageBox.question(
+                    self, "No propellant mass", "Propellant mass is 0 - Isp can't be "
+                    "computed. Arm anyway?") != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+        self.run_cmd("arm", lambda: self.cl.arm(meta))
+
+    def do_fire(self):
+        r = QtWidgets.QMessageBox.warning(
+            self, "Confirm FIRE",
+            f"Start the {self.cfg['safety']['countdown_s']} s countdown and fire "
+            f"'{self.f_motor.text()}'?\n\nPress ESC / ABORT at any time to stop.",
+            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+            QtWidgets.QMessageBox.StandardButton.No)
+        if r == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.run_cmd("fire", self.cl.fire)
+
+    def do_abort(self):
+        self.say("ABORT sent")
+        self.run_cmd("abort", self.cl.abort)
+
+    def refresh_runs(self):
+        self.run_cmd("list_runs", self.cl.list_runs)
+
+    def download(self, name: str, analyse: bool = False):
+        if not name:
+            return
+        self.say(f"downloading {name} ...")
+        self.downloading = True
+        self.run_cmd("download" + ("+analyse" if analyse else ""),
+                     lambda: self.cl.download(name, progress=self.br.progress.emit))
+
+    # ------------------------------------------------------------ callbacks
+    def on_result(self, tag, val, err):
+        self._pending[tag] = max(0, self._pending.get(tag, 0) - 1)
+        if tag.startswith("download"):
+            self.downloading = False
+        if err is not None:
+            self.say(f"{tag} FAILED: {err}")
+            if tag in ("arm", "fire"):
+                QtWidgets.QMessageBox.critical(self, tag.upper(), str(err))
+            return
+        if tag == "list_runs":
+            self.runs.clear()
+            for r in reversed(val):
+                self.runs.addItem(r["name"])
+            self.say(f"{len(val)} runs on stand")
+        elif tag.startswith("download"):
+            self.say(f"saved {val}")
+            if tag.endswith("+analyse"):
+                self.main.analysis.load(str(val))
+                self.main.tabs.setCurrentWidget(self.main.analysis)
+        else:
+            self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
+
+    def on_status(self, st: dict):
+        self.state = st.get("state", "?")
+
+    def on_telem(self, t, d):
+        self.buf_t.extend(t.tolist())
+        for j in range(d.shape[1]):
+            self.buf[j].extend(d[:, j].tolist())
+
+    def on_event(self, ev: dict):
+        e = ev.get("event")
+        detail = {k: v for k, v in ev.items() if k not in ("event", "t")}
+        self.say(f"[stand] {e} {json.dumps(detail) if detail else ''}")
+        if e == "run_saved":
+            self.refresh_runs()
+            if self.chk_auto.isChecked() and ev.get("name"):
+                self.download(ev["name"], analyse=True)
+
+    def apply_mode(self, mode: str) -> None:
+        """Switch the firing panel between our own igniter and an external one."""
+        self.mode = mode
+        ext = mode == "external"
+        self.sbox.setTitle("Test (external ignition system)" if ext else "Firing")
+        self.chk_clear.setVisible(not ext)
+        self.b_fire.setVisible(not ext)
+        self.ext_note.setVisible(ext)
+        self.b_arm.setText("START TEST\n(record + wait for ignition)" if ext else "ARM")
+        self.b_abort.setText("STOP RECORDING   [Esc]" if ext else "ABORT / DISARM   [Esc]")
+        self.say(f"stand is in {mode} ignition mode")
+
+    def refresh(self):
+        st = self.cl.status
+        link = self.cl.link_ok
+        state = st.get("state", "?") if link else "NO LINK"
+        col = STATE_COLORS.get(state, "#566573")
+        mode = st.get("mode", "internal")
+        if mode != self.mode:
+            self.apply_mode(mode)
+        extra = ""
+        if state == "ARMED" and "arm_left" in st:
+            extra = f"<br><span style='font-size:12px'>auto-disarm in {st['arm_left']} s</span>"
+        if state == "WAITING" and "wait_left" in st:
+            extra = (f"<br><span style='font-size:12px'>for ignition; recording stops in "
+                     f"{st['wait_left']} s</span>")
+        self.state_lbl.setText(f"{state}{' (SIM)' if st.get('sim') else ''}{extra}")
+        self.state_lbl.setStyleSheet(
+            f"background:{col};color:white;font-size:28px;font-weight:bold;border-radius:8px")
+        age = self.cl.link_age
+        self.link_lbl.setText(
+            f"<b style='color:{'#1e8449' if link else '#c0392b'}'>"
+            f"{'OK' if link else 'LOST'}</b> ({'-' if age == float('inf') else f'{age:.1f} s'}"
+            f", bad frames {self.cl.dec.bad_frames})")
+        cont = st.get("cont")
+        self.cont_lbl.setText("n/a" if cont is None or not link else
+                              ("<b style='color:#1e8449'>OK</b>" if cont
+                               else "<b style='color:#c0392b'>OPEN</b>"))
+        rec = st.get("rec")
+        self.rec_lbl.setText(f"<b style='color:#c0392b'>● {rec} ({st.get('rec_s', 0)} s)</b>"
+                             if rec else "off")
+        self.ign_lbl.setText("none (external system)" if mode == "external" else
+                             "<b style='color:#c0392b'>ENERGISED</b>" if st.get("ign") else "off")
+        if st.get("daq_err"):
+            self.rec_lbl.setText(f"<b style='color:#c0392b'>DAQ ERROR: {st['daq_err']}</b>")
+        self.b_rec.setText("Stop recording" if rec else "Start recording")
+
+        safe = link and state == "SAFE"
+        self.b_arm.setEnabled(safe and (mode == "external" or self.chk_clear.isChecked()))
+        self.b_fire.setEnabled(link and state == "ARMED" and self.cl.arm_key is not None)
+        self.b_tare.setEnabled(safe)
+        stand_sensors = st.get("sensors", {})
+        for ch, cb in self.sensor_boxes.items():
+            cb.setEnabled(safe and not rec)
+            want = stand_sensors.get(ch)
+            if want and cb.currentText() != want and not cb.view().isVisible() \
+                    and not self.busy_sensor():
+                cb.blockSignals(True)
+                cb.setCurrentText(want)       # show what the stand actually uses
+                cb.blockSignals(False)
+        self.b_rec.setEnabled(link and state == "SAFE")
+        self.b_dl.setEnabled(safe and not self.downloading)
+        self.b_refresh.setEnabled(safe)
+        if state in ("COUNTDOWN", "FIRING"):
+            self.countdown_lbl.show()
+            self.countdown_lbl.setText(f"T - {st.get('countdown', 0):.1f}" if state == "COUNTDOWN"
+                                       else "IGNITION")
+        else:
+            self.countdown_lbl.hide()
+        # after every completed test, make the operator re-confirm the range
+        last = st.get("last_run")
+        if last and self._last_seen_run not in (None, last):
+            self.chk_clear.setChecked(False)
+        if last:
+            self._last_seen_run = last
+
+        vals = st.get("vals") or []
+        self.vals.setText("\n".join(f"{c['name']:<12}{v:>10.2f} {c.get('unit', '')}"
+                                    for c, v in zip(self.chans, vals)))
+        if self.buf_t:
+            t = np.fromiter(self.buf_t, float)
+            for i, curve in self.curves.items():
+                y = np.fromiter(self.buf[i], float)
+                m = min(len(t), len(y))
+                curve.setData(t[-m:], y[-m:])
+
+
+# =================================================================== Analysis tab
+
+class AnalysisTab(QtWidgets.QWidget):
+    def __init__(self, cfg: dict):
+        super().__init__()
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+        from matplotlib.figure import Figure
+
+        self.cfg = cfg
+        self.run = None
+        self.res = None
+        lay = QtWidgets.QHBoxLayout(self)
+        left = QtWidgets.QVBoxLayout()
+        lay.addLayout(left, 0)
+        b_open = QtWidgets.QPushButton("Open run (.npz / .csv)…")
+        b_open.clicked.connect(self.open)
+        left.addWidget(b_open)
+        self.file_lbl = QtWidgets.QLabel("no file")
+        self.file_lbl.setWordWrap(True)
+        left.addWidget(self.file_lbl)
+        form = QtWidgets.QFormLayout()
+        self.prop = TestTab._spin(0, 100000, 1, " g", 0)
+        self.throat = TestTab._spin(0, 500, 0.01, " mm", 0)
+        self.thr = TestTab._spin(0.5, 50, 0.5, " %", cfg["analysis"]["burn_threshold_pct"])
+        self.smooth = TestTab._spin(0, 500, 1, " ms", cfg["analysis"]["smooth_ms"])
+        self.thrust_ch = QtWidgets.QComboBox()
+        self.press_ch = QtWidgets.QComboBox()
+        for k, w in [("Propellant mass", self.prop), ("Throat diameter", self.throat),
+                     ("Burn threshold", self.thr), ("Smoothing", self.smooth),
+                     ("Thrust channel", self.thrust_ch), ("Pressure channel", self.press_ch)]:
+            form.addRow(k, w)
+        left.addLayout(form)
+        b_an = QtWidgets.QPushButton("Analyse")
+        b_an.clicked.connect(self.analyse)
+        left.addWidget(b_an)
+        self.table = QtWidgets.QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Quantity", "Value"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().hide()
+        self.table.setMinimumWidth(340)
+        left.addWidget(self.table, 1)
+        row = QtWidgets.QHBoxLayout()
+        b_rep = QtWidgets.QPushButton("Save report (PNG, JSON, .eng, MD)")
+        b_rep.clicked.connect(self.save_report)
+        b_csv = QtWidgets.QPushButton("Export CSV")
+        b_csv.clicked.connect(self.save_csv)
+        row.addWidget(b_rep)
+        row.addWidget(b_csv)
+        left.addLayout(row)
+        self.fig = Figure(figsize=(9, 6), layout="constrained")
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        lay.addWidget(self.canvas, 1)
+
+    def open(self):
+        p, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Open run", self.cfg["station"]["data_dir"], "Runs (*.npz *.csv)")
+        if p:
+            self.load(p)
+
+    def load(self, path: str):
+        try:
+            self.run = load_run(path)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "Open", str(e))
+            return
+        meta = self.run.get("meta", {})
+        self.file_lbl.setText(f"{Path(path).name}\n{meta.get('motor', '')}  {meta.get('notes', '')}")
+        self.prop.setValue(float(meta.get("prop_mass_g") or self.prop.value()))
+        self.throat.setValue(float(meta.get("throat_mm") or self.throat.value()))
+        names = [c["name"] for c in self.run["channels"]]
+        for combo, want in ((self.thrust_ch, self.cfg["analysis"]["thrust_channel"]),
+                            (self.press_ch, self.cfg["analysis"]["pressure_channel"])):
+            combo.clear()
+            combo.addItems(names + ([] if combo is self.thrust_ch else ["(none)"]))
+            if want in names:
+                combo.setCurrentText(want)
+            elif combo is self.press_ch:
+                combo.setCurrentText("(none)")
+        self.analyse()
+
+    def analyse(self):
+        if not self.run:
+            return
+        try:
+            self.res = analyze(
+                self.run, self.prop.value() / 1000 or None, self.throat.value() or None,
+                self.thrust_ch.currentText(), self.press_ch.currentText(),
+                self.thr.value(), self.smooth.value())
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Analysis", str(e))
+            return
+        rows = summary_rows(self.res)
+        self.table.setRowCount(len(rows))
+        for i, (k, v) in enumerate(rows):
+            self.table.setItem(i, 0, QtWidgets.QTableWidgetItem(k))
+            self.table.setItem(i, 1, QtWidgets.QTableWidgetItem(v))
+        self.table.resizeColumnsToContents()
+        plot_analysis(self.res, self.run, fig=self.fig)
+        self.canvas.draw()
+
+    def save_report(self):
+        if self.res:
+            paths = write_report(self.run, self.res)
+            QtWidgets.QMessageBox.information(self, "Report", "Saved:\n" + "\n".join(paths.values()))
+
+    def save_csv(self):
+        if self.run:
+            p = Path(self.run["path"]).with_suffix(".csv")
+            if p == Path(self.run["path"]):
+                p = p.with_name(p.stem + "_export.csv")
+            export_csv(self.run, p)
+            QtWidgets.QMessageBox.information(self, "CSV", f"Saved {p}")
+
+
+# =================================================================== main window
+
+class MainWindow(QtWidgets.QMainWindow):
+    def __init__(self, cfg: dict, client: StationClient):
+        super().__init__()
+        self.cl = client
+        self.setWindowTitle("Static Fire Ground Station")
+        self.bridge = Bridge()
+        client.on_status.append(self.bridge.status.emit)
+        client.on_telem.append(self.bridge.telem.emit)
+        client.on_event.append(self.bridge.event.emit)
+        self.tabs = QtWidgets.QTabWidget()
+        self.analysis = AnalysisTab(cfg)
+        self.test = TestTab(cfg, client, self.bridge, self)
+        self.tabs.addTab(self.test, "Test / Live")
+        self.tabs.addTab(self.analysis, "Analysis")
+        self.setCentralWidget(self.tabs)
+        self.resize(1400, 900)
+        m = self.menuBar().addMenu("File")
+        cfg_path = cfg.get("_config_path", "")
+
+        def open_path(p):
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(p)))
+        if cfg_path:
+            m.addAction("Open config file", lambda: open_path(cfg_path))
+            m.addAction("Show config folder", lambda: open_path(Path(cfg_path).parent))
+        m.addAction("Show data folder", lambda: open_path(cfg["station"]["data_dir"]))
+        if cfg_path:
+            self.statusBar().showMessage(f"Config: {cfg_path}   (restart after editing)")
+
+    def closeEvent(self, ev):
+        st = self.cl.status.get("state")
+        if self.cl.link_ok and st not in (None, "SAFE"):
+            if QtWidgets.QMessageBox.question(
+                    self, "Quit", f"Stand is {st}. Send ABORT and quit?") != \
+                    QtWidgets.QMessageBox.StandardButton.Yes:
+                ev.ignore()
+                return
+            try:
+                self.cl.abort()
+            except Exception:
+                pass
+        self.cl.stop()
+        ev.accept()
+
+
+def main(argv=None, default_config: str | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Static fire ground station")
+    ap.add_argument("--config", default=default_config or "config.toml")
+    ap.add_argument("--analyse", help="open a run file straight into the Analysis tab")
+    a, _ = ap.parse_known_args(argv)
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    app = QtWidgets.QApplication(sys.argv)
+    try:
+        cfg = load_config(a.config)
+    except Exception as e:
+        QtWidgets.QMessageBox.critical(None, "Config", f"{a.config}:\n{e}")
+        sys.exit(1)
+    client = StationClient(cfg)
+    client.start()
+    w = MainWindow(cfg, client)
+    if a.analyse:
+        w.analysis.load(a.analyse)
+        w.tabs.setCurrentWidget(w.analysis)
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
