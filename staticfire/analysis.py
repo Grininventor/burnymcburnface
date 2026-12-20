@@ -366,8 +366,9 @@ def summary_rows(res: dict) -> list[tuple[str, str]]:
             ("Burn time (pressure)", f("pressure_burn_time_s", "{:.3f}", "s")),
             ("Avg chamber pressure (abs)", f("p_avg_abs_mpa", "{:.3f}", "MPa")),
             ("Avg burn rate (web / time)", f("burn_rate_avg_mm_s", "{:.2f}", "mm/s")),
-            ("Burn rate law r = a·Pⁿ", "a = {:.3f} mm/s·MPa⁻ⁿ,  n = {:.3f}".format(
-                res["a_mm_s_mpa"], res["n"]) if "n" in res else None),
+            ("Burn rate coefficient a (r = a·Pⁿ)",
+             "{:.3f} mm/s·MPa⁻ⁿ".format(res["a_mm_s_mpa"]) if "n" in res else None),
+            ("Pressure exponent n", "{:.3f}".format(res["n"]) if "n" in res else None),
             ("Fit R² / pressure range", "{:.3f}  ({:.2f}–{:.2f} MPa)".format(
                 res["fit_r2"], pr[0], pr[1]) if pr else None),
         ]

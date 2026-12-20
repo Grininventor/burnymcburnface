@@ -142,7 +142,11 @@ def summary_rows(c: dict) -> list[tuple[str, str]]:
                      f"{c['p_max'] if c['p_max'] else '∞'} MPa (abs)"))
     for label, f in (("Average-point fit", c["avg_fit"]), ("Full-curve fit", c["curve_fit"])):
         if f:
-            rows += [(label, f"a = {f['a']:.3f} mm/s·MPa⁻ⁿ,  n = {f['n']:.3f}"
+            rows += [(label, "r = a·Pⁿ"),
+                     ("  a", f"{f['a']:.3f}"
+                      + (f" ± {f['a'] * f['a_rel_se']:.3f}" if "a_rel_se" in f else "")
+                      + " mm/s·MPa⁻ⁿ"),
+                     ("  n", f"{f['n']:.3f}"
                       + (f" ± {f['n_se']:.3f}" if "n_se" in f else "")),
                      (f"  R² / points / range",
                       f"{f['r2']:.3f} / {f['points']} / {f['p_min']:.2f}–{f['p_max']:.2f} MPa")]

@@ -134,7 +134,7 @@ def test_summary_formats(tmp_path):
         assert r.returncode == 0, r.stdout[-800:]
     md = write_summary(run, res, tmp_path / "s.md")
     text = md[0].read_text()
-    assert "## Test data" in text and "Burn rate law" in text and "s_curve.png" in text
+    assert "## Test data" in text and "Pressure exponent n" in text and "s_curve.png" in text
     assert tex_escape("a·Pⁿ, mm/s·MPa⁻ⁿ, γ") == r"a$\cdot$P$^n$, mm/s$\cdot$MPa$^{-n}$, $\gamma$"
     with pytest.raises(ValueError):
         write_summary(run, res, tmp_path / "s.docx")
