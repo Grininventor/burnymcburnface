@@ -1,4 +1,4 @@
-"""Entry point for the "Static Fire Stand Simulator" Mac app."""
+"""Entry point for the "Hold My Igniter Stand Simulator" Mac app."""
 from staticfire.appsupport import app_config_path
 from staticfire.stand_gui import main
 

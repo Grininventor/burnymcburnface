@@ -1,6 +1,8 @@
 """Looks of the station app: light and dark colours, style sheet, icons."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets
 
 from . import prefs
@@ -129,6 +131,10 @@ _P = {   # 24 x 24, drawn with lines
     "settings": "M4 7 H13 M17 7 H20 M15 5 V9 M4 12 H7 M11 12 H20 M9 10 V14 "
                 "M4 17 H14 M18 17 H20 M16 15 V19",
 }
+
+
+def app_icon() -> QtGui.QIcon:
+    return QtGui.QIcon(str(Path(__file__).with_name("icon.svg")))
 
 
 def icon(name: str, color: str, size: int = 22) -> QtGui.QIcon:

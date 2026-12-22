@@ -405,7 +405,7 @@ def test_weather_page_connects_by_itself_and_locks_while_armed(env):
 
 def test_launch_page_and_choosing_the_daq(env):
     w, node, spin, boxes, tmp = env
-    w.home.cards[2].click()
+    next(c for c in w.home.cards if c.key == "launch").click()
     f = w.fire
     assert w.page == "launch" and f.purpose == "launch" and not f.record
     assert spin(lambda: f.clock.text() == "SAFE" and f.pad.gps.pos.text().startswith("28.57"))

@@ -15,6 +15,7 @@ import time
 
 from PyQt6 import QtCore, QtWidgets
 
+from . import theme
 from .config import load_config
 from .stand import StandNode
 
@@ -43,7 +44,7 @@ class StandWindow(QtWidgets.QMainWindow):
     def __init__(self, cfg: dict, simulate: bool):
         super().__init__()
         self.cfg = cfg
-        self.setWindowTitle("Static Fire Stand" + (" (SIMULATOR)" if simulate else ""))
+        self.setWindowTitle("Hold My Igniter: Stand" + (" (SIMULATOR)" if simulate else ""))
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
         self.state = QtWidgets.QLabel("starting…")
@@ -140,6 +141,7 @@ def main(argv=None, default_config: str | None = None, force_sim: bool = False) 
     ap.add_argument("--sim", action="store_true")
     a, _ = ap.parse_known_args(argv)
     app = QtWidgets.QApplication(sys.argv)
+    app.setWindowIcon(theme.app_icon())
     try:
         cfg = load_config(a.config)
     except Exception as e:

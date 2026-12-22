@@ -1,4 +1,4 @@
-# Static Fire DAQ: NI USB-6008 / LabJack T7 + radio ignition
+# Hold My Igniter: static fire DAQ with NI USB-6008 / LabJack T7 + radio ignition
 
 Records solid-motor static fires with an NI USB-6008 (stand laptop) or a LabJack T7
 (stand laptop or Raspberry Pi), fires the igniter over a radio
@@ -36,11 +36,11 @@ and Cf for each run.
 
 | Page | What it does |
 |---|---|
-| **DAQ** | records a test. Choose **Remote DAQ** (the stand records and fires, over the radio) or **Local DAQ** (a T7 connected to this computer; no radio, no firing) |
-| **Ignition** | fires motors, launches, fireworks and more over the radio, **no test data is recorded** |
 | **Launch** | launch control: ignition, wind, weather, GPS position and map on one page, no test data is recorded |
-| **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
+| **DAQ** | records a test. Choose **Remote DAQ** (the stand records and fires, over the radio) or **Local DAQ** (a T7 connected to this computer; no radio, no firing) |
 | **Analysis** | results, graphs and reports of recorded tests |
+| **Ignition** | fires motors, launches, fireworks and more over the radio, **no test data is recorded** |
+| **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
 | **Settings** | metric / imperial, light / dark, live graph colour, voice, start page, offline maps |
 
 There is one connection at a time, opened when you choose a page. The menu locks while the
@@ -607,8 +607,8 @@ differ between the two machines.
 
 Two apps can be built for macOS, so you can test without a terminal:
 
-- **Static Fire Station.app**: the ground station GUI.
-- **Static Fire Stand Simulator.app**: a simulated stand (no hardware) with a small
+- **Hold My Igniter.app**: the ground station GUI.
+- **Hold My Igniter Stand Simulator.app**: a simulated stand (no hardware) with a small
   status and log window. Run both at once for a complete test on one Mac.
 
 Build them (about a minute; the results land in `dist/`):

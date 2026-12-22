@@ -31,19 +31,19 @@ from .weather_page import WeatherPage
 
 log = logging.getLogger("app")
 
-PAGES = [("home", "Home"), ("daq", "DAQ"), ("ignition", "Ignition"), ("launch", "Launch"),
-         ("weather", "Weather"), ("analysis", "Analysis"), ("settings", "Settings")]
+PAGES = [("home", "Home"), ("launch", "Launch"), ("daq", "DAQ"), ("analysis", "Analysis"),
+         ("ignition", "Ignition"), ("weather", "Weather"), ("settings", "Settings")]
 DAQ_PAGES = {"station": "Remote DAQ", "local": "Local DAQ"}      # chosen on the DAQ page
 FIRING_PAGES = (*DAQ_PAGES, "ignition", "launch")
 CARDS = [
-    ("daq", "DAQ", "Record a static fire: thrust, pressure, temperatures. Over the radio, or "
-                   "from a T7 on this computer."),
-    ("ignition", "Ignition", "Fire motors, launches, fireworks and more over the radio. No "
-                             "test data is recorded."),
     ("launch", "Launch", "Launch control: ignition with the wind, weather and location of the "
                          "pad on one page."),
-    ("weather", "Weather", "Wind, temperature, pressure and GPS position at the stand."),
+    ("daq", "DAQ", "Record a static fire: thrust, pressure, temperatures. Over the radio, or "
+                   "from a T7 on this computer."),
     ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
+    ("ignition", "Ignition", "Fire motors, launches, fireworks and more over the radio. No "
+                             "test data is recorded."),
+    ("weather", "Weather", "Wind, temperature, pressure and GPS position at the stand."),
     ("settings", "Settings", "Units, colours, voice and files."),
 ]
 DAQ_CARDS = [
@@ -57,8 +57,8 @@ CHOICES = {
     "units": [("Metric  (N, bar, mm, g)", "metric"), ("Imperial  (lbf, psi, in, lb)", "imperial")],
     "theme": [("Same as the system", "system"), ("Light", "light"), ("Dark", "dark")],
     "live": [("Dark", "black"), ("White (easier to read in sunlight)", "white")],
-    "start": [("Home", "home"), ("Remote DAQ", "station"), ("Ignition", "ignition"),
-              ("Launch", "launch"), ("Weather", "weather"), ("Analysis", "analysis")],
+    "start": [("Home", "home"), ("Launch", "launch"), ("Remote DAQ", "station"),
+              ("Analysis", "analysis"), ("Ignition", "ignition"), ("Weather", "weather")],
 }
 
 
@@ -252,7 +252,14 @@ class MainWindow(QtWidgets.QMainWindow):
         nl = QtWidgets.QVBoxLayout(nav)
         nl.setContentsMargins(10, 18, 10, 14)
         nl.setSpacing(4)
-        nl.addWidget(label("  Static Fire", "brand"))
+        brand = QtWidgets.QHBoxLayout()
+        brand.setSpacing(8)
+        pic = QtWidgets.QLabel()
+        pic.setPixmap(theme.app_icon().pixmap(44, 44))
+        brand.addWidget(pic)
+        brand.addWidget(label(f"Hold My<br><span style='color:{theme.DARK['accent']}'>Igniter"
+                              "</span>", "brand"), 1)
+        nl.addLayout(brand)
         nl.addSpacing(14)
         self.nav = {}
         for key, text in PAGES:
@@ -380,7 +387,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                      "settings": self.settings_page,
                                      "weather": self.weather_page}.get(key, self.fire))
         self.stack.setFocus()                # not on the first button or card
-        self.setWindowTitle("Static Fire: " + {**dict(PAGES), **DAQ_PAGES}[key] + (
+        self.setWindowTitle("Hold My Igniter: " + {**dict(PAGES), **DAQ_PAGES}[key] + (
             " (SIMULATOR)" if key == "local" and self.node and self.node.simulate else ""))
 
     def show_run(self, path: str) -> None:
@@ -612,6 +619,7 @@ def main(argv=None, default_config: str | None = None) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = QtWidgets.QApplication(sys.argv)
+    app.setWindowIcon(theme.app_icon())
     w = MainWindow(a.config, a.sim, a.connection, a.device)
     w.show()
     if a.analyse:
