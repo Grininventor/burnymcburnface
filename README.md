@@ -32,7 +32,19 @@ and Cf for each run.
 - Sends decimated live data (default 50 Hz) and status to the station.
 - Serves the full-rate run files to the station over the radio after the test.
 
-**Ground station** (`python -m staticfire.station`):
+**Ground station** (`python -m staticfire.station`): one window with a side menu.
+
+| Page | What it does |
+|---|---|
+| **Station** | records at the stand and fires the motor, over the radio |
+| **Ignition** | arms and fires over the radio, **nothing is recorded** |
+| **DAQ** | records from a T7 connected to this computer; no radio, no firing |
+| **Analysis** | results, graphs and reports of recorded tests |
+| **Settings** | metric / imperial, light / dark, live graph colour, voice, start page |
+
+There is one connection at a time, opened when you choose a page. The menu locks while the
+stand is armed, so the page with ABORT can't be left.
+
 - Live graphs (**↺ Reset graphs** clears them and restarts their time at 0; recordings are
   not affected), stand state, radio link health, igniter continuity, recording status.
 - Motor info form (name, propellant mass, throat Ø, …) saved inside each run file.
@@ -40,8 +52,8 @@ and Cf for each run.
 - **Live backup:** while the stand is recording, every telemetry packet is written to
   `runs_station/<run>_live.csv`, so you keep a 50 Hz copy even if the stand is destroyed.
 - **Full-rate backup:** when the test ends, the full-rate `.npz` file is downloaded
-  automatically over the radio, checked with a CRC32, and opened in the Analysis tab.
-- Analysis tab: results table and plot, plus export to PNG/JSON/Markdown reports,
+  automatically over the radio, checked with a CRC32, and opened on the Analysis page.
+- Analysis page: results table and plot, plus export to PNG/JSON/Markdown reports,
   CSV, and a RASP `.eng` thrust curve for OpenRocket/RockSim.
 
 **Analysis** (`python -m staticfire.analysis run.npz --prop-g 120 --throat-mm 8`, plus
@@ -372,8 +384,7 @@ python3 -m venv .venv
 
 ### Backup: T7 straight to the station laptop, separate ignition
 If the stand computer fails, plug the T7 into the station laptop. In the station, choose
-**File → Record from a T7 on this computer** (also offered if the radio can't be opened), or
-run `python -m staticfire.station --direct`.
+**DAQ**, or run `python -m staticfire.station --direct`.
 
 - It **only records**. Your separate ignition system fires the motor, and this program can't
   stop it. No digital output is opened, whatever the config says.
@@ -464,8 +475,8 @@ Both apps use **`~/Documents/StaticFire/config.toml`**. It's created from
 `config.example.toml` on first launch, which talks over UDP on this Mac, so the two
 apps find each other straight away. Run data goes to `runs_stand/` and `runs_station/`
 next to that config. To use the XBee radios, edit that file (the station's
-**File → Open config file**), set `[radio]` as in `config.t7.example.toml`, and
-restart the app.
+**Settings → Open config file**), set `[radio]` as in `config.t7.example.toml`, then press
+**Disconnect** and open the page again.
 
 Notes:
 - The first launch of the station is slow (10–20 s) while matplotlib builds its font
@@ -507,7 +518,7 @@ Test procedure in the GUI:
    and can't be pressed from the keyboard). Watch the countdown; **Esc / ABORT**
    stops it.
    A voice calls out "Armed", the countdown ("Five … One"), "Ignition", "Abort" and
-   "Test complete". Untick **Voice announcements** to silence it.
+   "Test complete". Turn it off under **Settings → Voice**.
 6. A few seconds after burnout, the stand stops recording. The station then downloads
    the file and shows the analysis. The plots stop scrolling and show the whole test;
    **▶ Back to live view** (or arming, recording or taring again) resumes live data.
@@ -536,9 +547,32 @@ the only rule when
 there is no thrust channel or `end_on_burnout = false`. All of these are under
 `[recording]` in the config.
 
+### Ignition only
+
+Open **Ignition**, check the range, tick **Range is clear**, press **ARM**, then hold
+**SHIFT** and click **FIRE**. It is the same firing sequence as a recorded test, with the same
+checks at the stand: igniter continuity, the arm key code, the countdown on the stand, and
+automatic disarming if the radio link is lost. The differences:
+
+- No file is saved, and no test information is asked for.
+- The stand is back to SAFE as soon as the igniter is off (`igniter.pulse_s`). That only means
+  the *firing system* is safe: the page shows **FIRED** and how long ago, so you can wait
+  before approaching.
+- The stand still needs its DAQ (6008 or T7), which drives the igniter and checks continuity.
+- **Update the stand computer too.** An older stand program doesn't know this mode and
+  records as usual.
+- A stand with `igniter.mode = "external"` refuses: it has no fire output.
+
+### Units
+
+**Settings → Units** switches what is shown between metric (the units of the config) and
+imperial (lbf, psi, in, lb, °F, ft/s). It covers the live values and graphs, the test data you
+type in, the results and new PDF / LaTeX / Markdown reports. Run files, CSV, JSON and `.eng`
+files don't change, and neither does the small status screen at the stand.
+
 ### Voice
 
-Press **Voice…** next to *Voice announcements* (or the **Voice** menu) to choose a voice,
+Press **Settings → Choose voice and timing…** to choose a voice,
 **▶ Listen** to it, and check its timing: each word should fall together with the flashing
 number. If the words come late, raise **Speak earlier by**; Bluetooth speakers often need
 150–250 ms. The choice is saved on this computer.
@@ -584,13 +618,13 @@ burns at different Kn (other throat diameters) for a reliable law.
 **Black background** above the graphs switches them between black and white on screen (the
 choice is remembered). Saved reports are always white, for printing.
 
-**Save summary…** in the Analysis tab writes the test data, the results and the plots as:
+**Save summary…** on the Analysis page writes the test data, the results and the plots as:
 - **PDF**: one file.
 - **LaTeX**: a folder with the `.tex` and its figures (compile with `pdflatex`).
 - **Markdown**: a folder with the `.md` and PNG figures.
 
 **Nozzle erosion:** measure the throat again after the burn and enter **Throat after burn**
-in the Analysis tab, then **Analyse** and **Save the test data into the run file**. The
+on the Analysis page, then **Analyse** and **Save the test data into the run file**. The
 throat is then taken to grow steadily from the first diameter to the second during the
 burn. c*, Cf, Kn, a and n follow it through the burn; the expansion ratio uses the average
 diameter. Thrust, impulse and Isp don't depend on it. This matters most for n: ignoring a
@@ -599,7 +633,7 @@ isn't perfectly steady, so n is still less certain than with a throat that doesn
 
 ### Combining burns into one burn rate law
 
-**Combine characterisation burns…** in the Analysis tab: add the runs of one propellant
+**Combine characterisation burns…** on the Analysis page: add the runs of one propellant
 at different Kn (throat diameters), untick any to leave out, and optionally fit only a
 pressure range (for propellants whose exponent changes with pressure, e.g. one law
 per range). It shows:
@@ -614,7 +648,7 @@ per range). It shows:
 ```bash
 python -m staticfire.burnrate runs_station/run_a.npz runs_station/run_b.npz runs_station/run_c.npz --summary knsb.pdf
 ```
-If a run was recorded with missing or wrong grain data, open it in the Analysis tab,
+If a run was recorded with missing or wrong grain data, open it on the Analysis page,
 correct it and click **Save the test data above into the run file** (the measured data
 are not touched).
 
@@ -641,7 +675,9 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/protocol.py` | COBS + CRC16 framing, message types |
 | `staticfire/transport.py` | serial / UDP transports with rate limiting |
 | `staticfire/station_client.py` | station link logic: commands, live backup, downloads |
-| `staticfire/station.py` | PyQt6 + pyqtgraph ground station GUI |
+| `staticfire/app.py` | the station window: side menu, home, settings, connections |
+| `staticfire/station.py` | the firing / live graph page and the analysis page |
+| `staticfire/theme.py`, `units.py` | light and dark looks; metric / imperial display |
 | `staticfire/analysis.py` | performance analysis, plots, reports, `.eng` export |
 | `tests/test_system.py` | protocol tests + simulated end-to-end fires over a lossy link |
 | `tests/test_backends.py` | 6008 and T7 backends against fake drivers (config, fire line, lost samples) |

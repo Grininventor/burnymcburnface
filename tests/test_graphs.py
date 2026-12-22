@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 @pytest.fixture
 def tab(tmp_path, monkeypatch):
     from PyQt6 import QtWidgets
-    from staticfire import prefs, speech, station
+    from staticfire import app as gui, prefs, speech
     from staticfire.config import load_config
     from staticfire.station_client import StationClient
     monkeypatch.setattr(prefs, "user_dir", lambda kind: tmp_path / kind)
@@ -18,11 +18,13 @@ def tab(tmp_path, monkeypatch):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     cfg = load_config("config.example.toml")
     cfg["radio"].update(type="udp", port=5971, stand_host="127.0.0.1")
-    cfg["station"].update(data_dir=str(tmp_path), voice=False)
-    w = station.MainWindow(cfg, StationClient(cfg))       # client not started
-    yield w.test
-    for t in (w.test.timer, w.test.plot_timer, w.test.voice_timer):
-        t.stop()
+    cfg["station"].update(data_dir=str(tmp_path))
+    client = StationClient(cfg)
+    client.start = lambda: None
+    w = gui.MainWindow("config.example.toml")
+    w._connected("radio", cfg, client)
+    yield w.fire
+    w.close()
     w.deleteLater()
     app.processEvents()
 

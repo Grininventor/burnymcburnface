@@ -118,8 +118,11 @@ class StationClient:
         return ack
 
     # convenience wrappers
-    def arm(self, meta: dict, post_burn_s: float | None = None) -> dict:
+    def arm(self, meta: dict, post_burn_s: float | None = None, record: bool = True) -> dict:
+        """record=False: ignition only, the stand saves nothing."""
         extra = {} if post_burn_s is None else {"post_burn_s": post_burn_s}
+        if not record:
+            extra["record"] = False
         ack = self.command("arm", meta=meta, **extra)
         self.arm_key = ack["key"]
         return ack

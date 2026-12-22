@@ -4,15 +4,46 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
 
+from . import units
 from .analysis import TEST_TYPES, mean_throat_mm
 
 
+class UnitSpin(QtWidgets.QDoubleSpinBox):
+    """value() is always in the metric unit; what you see and type is in the chosen units."""
+
+    def __init__(self, unit: str, shown_decimals: int):
+        super().__init__()
+        self.unit, self.shown = unit, shown_decimals
+        self.setDecimals(5)                      # of the metric value kept inside
+        self.setSuffix(" " + units.name(unit))
+
+    def _loc(self):
+        loc = self.locale()
+        loc.setNumberOptions(QtCore.QLocale.NumberOption.OmitGroupSeparator)
+        return loc
+
+    def textFromValue(self, v: float) -> str:
+        return self._loc().toString(units.value(v, self.unit), "f",
+                                    units.decimals(self.shown, self.unit))
+
+    def valueFromText(self, text: str) -> float:
+        x, ok = self._loc().toDouble(text.removesuffix(self.suffix()).strip())
+        return units.back(x, self.unit) if ok else self.value()
+
+    def units_changed(self) -> None:
+        self.setSuffix(" " + units.name(self.unit))        # also redraws the number
+
+
 def spin(lo, hi, step, suffix, val, decimals=None) -> QtWidgets.QDoubleSpinBox:
-    s = QtWidgets.QDoubleSpinBox()
+    dec = decimals if decimals is not None else (2 if step < 1 else 1)
+    if suffix.strip() in ("mm", "g", "MPa"):
+        s = UnitSpin(suffix.strip(), dec)
+    else:
+        s = QtWidgets.QDoubleSpinBox()
+        s.setDecimals(dec)
+        s.setSuffix(suffix)
     s.setRange(lo, hi)
     s.setSingleStep(step)
-    s.setDecimals(decimals if decimals is not None else (2 if step < 1 else 1))
-    s.setSuffix(suffix)
     s.setValue(val)
     s.setKeyboardTracking(False)
     return s
@@ -130,7 +161,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
         bates = self.test_type() == "bates"
         for w in (self.name, self.throat, self.exit, self.notes):
             self.form.setRowVisible(w, chosen)
-        set_style = "" if chosen else "QComboBox{background:#fdebd0;font-weight:bold}"
+        set_style = "" if chosen else "QComboBox{background:#fdebd0;color:#6e2c00;font-weight:bold}"
         self.type.setStyleSheet(set_style)
         for w in self._static_only:
             self.form.setRowVisible(w, chosen and not bates)
@@ -147,10 +178,10 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.form.setRowVisible(self.throat_lbl, show and bool(before and after))
         if before and after:
             area = 100 * ((after / before) ** 2 - 1)
-            self.throat_lbl.setText(f"{mean_throat_mm(before, after):.3f} mm\n"
+            self.throat_lbl.setText(units.text(mean_throat_mm(before, after), "mm", 3) + "\n"
                                     f"(area {area:+.1f} %"
                                     + (", check!)" if abs(area) > 50 else ")"))
-        self.net_lbl.setText(f"{self.prop_mass_g():.2f} g")
+        self.net_lbl.setText(units.text(self.prop_mass_g(), "g", 2))
         self.changed.emit()
 
     # ------------------------------------------------------------

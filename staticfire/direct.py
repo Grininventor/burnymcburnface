@@ -1,6 +1,6 @@
 """Direct mode: the T7 connected to this computer (USB or network), no stand computer.
 
-    python -m staticfire.station --direct           # same as the station's File menu
+    python -m staticfire.station --direct           # same as DAQ in the station's menu
     python -m staticfire.station --direct --sim     # no hardware
 
 The backup for when the stand computer doesn't work, and handy on the bench. It
@@ -79,9 +79,16 @@ class LocalClient(StationClient):
         return dst
 
 
+_awake = False
+
+
 def keep_awake() -> None:
     """Stop the computer going to sleep while this program runs. (Closing a
     laptop's lid still puts it to sleep.)"""
+    global _awake
+    if _awake:
+        return
+    _awake = True
     try:
         if sys.platform == "darwin":
             subprocess.Popen(["/usr/bin/caffeinate", "-dims", "-w", str(os.getpid())])
@@ -93,33 +100,21 @@ def keep_awake() -> None:
         log.warning("could not turn off sleep: %s", e)
 
 
-def run(app, path: str | None, sim: bool = False, connection: str | None = None,
-        device: str | None = None) -> int:
-    """Opens the station window on a T7 connected to this computer."""
-    from PyQt6 import QtWidgets
+def start(path: str | None, sim: bool = False, connection: str | None = None,
+          device: str | None = None):
+    """The stand program and its client, for a T7 connected to this computer.
+    Returns (config, stand node, its thread, client); the client isn't started yet.
+    To end: client.stop(), node.running = False (saves a recording in progress and
+    closes the T7), then join the thread."""
     from .stand import StandNode
-    from .station import MainWindow
-
+    cfg = direct_config(direct_config_path(path), connection, device)
+    client = LocalClient(cfg)
     try:
-        cfg = direct_config(direct_config_path(path), connection, device)
-        if path:
-            cfg["_user_config"] = str(path)      # for going back to radio mode
         node = StandNode(cfg, simulate=sim)
-    except Exception as e:
-        log.error("%s", e)
-        QtWidgets.QMessageBox.critical(None, "T7 on this computer", str(e))
-        return 1
+    except Exception:
+        client.stop()
+        raise
     keep_awake()
     th = threading.Thread(target=node.run, daemon=True, name="stand")
     th.start()
-    try:
-        client = LocalClient(cfg)
-        client.start()
-        w = MainWindow(cfg, client)
-        w.setWindowTitle("Static Fire: T7 on this computer, recording only"
-                         + (" (SIMULATOR)" if sim else ""))
-        w.show()
-        return app.exec()
-    finally:
-        node.running = False       # saves a recording in progress, closes the T7
-        th.join(30)
+    return cfg, node, th, client

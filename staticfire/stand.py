@@ -17,6 +17,9 @@ Safety logic (all enforced HERE, on the stand, not on the station):
 * FIRE must carry the random key handed out by the ARM acknowledgement, so a
   stray/duplicated packet cannot fire.
 
+Ignition only (arm with record = false): the same sequence and the same checks, but
+nothing is recorded and it is back to SAFE as soon as the igniter is off.
+
 External ignition mode (igniter.mode = "external"): a separate firing system
 fires the motor and this program never drives an output. It only records:
 
@@ -78,6 +81,7 @@ class StandNode:
         self.fire_start = 0.0
         self.postfire_end = 0.0
         self.post_burn_s = float(cfg["recording"]["post_burn_s"])   # of the current test
+        self.ign_only = False            # this arming records nothing
         self.last_hb = 0.0
         self.seq = 0
         # events are sent 3 times (radio packets get lost); the station drops
@@ -206,13 +210,17 @@ class StandNode:
                 self.state = FIRING
                 self.fire_start = now
                 self.igniter.set(True)
-                self._start_burn_watch(now)
+                if not self.ign_only:
+                    self._start_burn_watch(now)
                 self.emit("ignition", pulse_s=self.cfg["igniter"]["pulse_s"])
             if self.state == FIRING and now - self.fire_start >= self.cfg["igniter"]["pulse_s"]:
                 self.igniter.set(False)
                 self.emit("igniter_off")
-                self.state = POSTFIRE
-                self.postfire_end = self.fire_start + self.cfg["recording"]["post_fire_s"]
+                if self.ign_only:
+                    self._go_safe("ignition done")
+                else:
+                    self.state = POSTFIRE
+                    self.postfire_end = self.fire_start + self.cfg["recording"]["post_fire_s"]
             burnt = self.burn is not None and self.burn["end"] is not None \
                 and now >= self.burn["end"]
             if self.state == POSTFIRE and (now >= self.postfire_end or burnt) \
@@ -423,6 +431,11 @@ class StandNode:
                 return {"ok": True, "msg": "SAFE"}
 
             if cmd in ("abort", "disarm"):
+                if self.state == FIRING and self.ign_only:
+                    self.igniter.set(False)
+                    self.emit("abort", during=FIRING)
+                    self._go_safe(cmd)
+                    return {"ok": True, "msg": "igniter cut"}
                 if self.state == FIRING:
                     self.igniter.set(False)
                     self.state = POSTFIRE
@@ -444,6 +457,13 @@ class StandNode:
                     return {"ok": False, "msg": f"recording after burnout must be 0 to "
                                                 f"{MAX_POST_BURN_S} s, got {pb!r}"}
                 self.post_burn_s = float(pb)
+
+            if cmd == "arm" and m.get("record", True) is False:
+                if self.external:
+                    return {"ok": False, "msg": "this stand is set up for an external firing "
+                                                "system (igniter.mode): it cannot fire"}
+                if self.state == SAFE and self.rec.active:
+                    return {"ok": False, "msg": "a recording is running: stop it first"}
 
             if cmd == "arm" and self.external:
                 if self.state != SAFE:
@@ -473,16 +493,20 @@ class StandNode:
                             "msg": f"hardware error: {self.daq_error or self.igniter.error}"}
                 if s["require_continuity"] and not self.continuity_ok():
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY"}
-                self._auto_tare()
-                if not self.rec.active:
+                self.ign_only = m.get("record", True) is False
+                if not self.ign_only:
+                    self._auto_tare()
+                if not self.ign_only and not self.rec.active:
                     meta = dict(m.get("meta", {}), auto=True, simulated=self.simulate,
                                 tare_live=self.tare.tolist())
                     self.rec.start(meta)
                 self.arm_key = secrets.randbits(31)
                 self.arm_time = time.monotonic()
                 self.state = ARMED
-                self.emit("armed", run=self.rec.name)
-                return {"ok": True, "msg": "ARMED" + self._buzzer_note(), "key": self.arm_key, "run": self.rec.name}
+                run = "" if self.ign_only else self.rec.name
+                self.emit("armed", run=run)
+                return {"ok": True, "msg": "ARMED" + (", not recording" if self.ign_only else "")
+                        + self._buzzer_note(), "key": self.arm_key, "run": run}
 
             if cmd == "fire":
                 if self.state != ARMED:
@@ -513,6 +537,8 @@ class StandNode:
             if cmd == "rec_start":
                 if self.rec.active:
                     return {"ok": False, "msg": "already recording"}
+                if self.ign_only and self.state != SAFE:
+                    return {"ok": False, "msg": "armed for ignition only: disarm first"}
                 if self.state == SAFE:
                     self._auto_tare()
                 name = self.rec.start(dict(m.get("meta", {}), auto=False,

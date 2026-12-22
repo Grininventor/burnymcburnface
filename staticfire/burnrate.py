@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import units
 from .analysis import analyze_meta, mean_throat_mm
 from .runfile import load_run
 
@@ -129,7 +130,7 @@ def combine(results: list[dict], p_min: float | None = None,
 def law_text(fit: dict | None) -> str | None:
     if not fit:
         return None
-    s = f"r = {fit['a']:.3f}·P^{fit['n']:.3f}"
+    s = units.law_text(fit["a"], fit["n"])
     if "n_se" in fit:
         s += f"   (n ± {fit['n_se']:.3f})"
     return s
@@ -138,39 +139,44 @@ def law_text(fit: dict | None) -> str | None:
 def summary_rows(c: dict) -> list[tuple[str, str]]:
     rows = [("Propellant", c["propellant"] or "-"), ("Burns", str(len(c["burns"])))]
     if c["p_min"] or c["p_max"]:
-        rows.append(("Fit pressure range", f"{c['p_min'] or 0:.2f} – "
-                     f"{c['p_max'] if c['p_max'] else '∞'} MPa (abs)"))
+        top = units.number(c["p_max"], "MPa", 2) if c["p_max"] else "∞"
+        rows.append(("Fit pressure range", f"{units.number(c['p_min'] or 0, 'MPa', 2)} – "
+                     f"{top} {units.name('MPa')} (abs)"))
     for label, f in (("Average-point fit", c["avg_fit"]), ("Full-curve fit", c["curve_fit"])):
         if f:
             rows += [(label, "r = a·Pⁿ"),
-                     ("  a", f"{f['a']:.3f}"
-                      + (f" ± {f['a'] * f['a_rel_se']:.3f}" if "a_rel_se" in f else "")
-                      + " mm/s·MPa⁻ⁿ"),
+                     ("  a", units.law_a_text(
+                         f["a"], f["n"], f["a"] * f["a_rel_se"] if "a_rel_se" in f else None)),
                      ("  n", f"{f['n']:.3f}"
                       + (f" ± {f['n_se']:.3f}" if "n_se" in f else "")),
                      (f"  R² / points / range",
-                      f"{f['r2']:.3f} / {f['points']} / {f['p_min']:.2f}–{f['p_max']:.2f} MPa")]
+                      f"{f['r2']:.3f} / {f['points']} / "
+                      f"{units.number(f['p_min'], 'MPa', 2)}–{units.text(f['p_max'], 'MPa', 2)}")]
     if c["density_mean"]:
-        rows.append(("Density (mean)", f"{c['density_mean']:.3f} g/cm³"
-                     + (f"  (spread {c['density_spread']:.3f})" if c["density_spread"] else "")))
+        rows.append(("Density (mean)", units.text(c["density_mean"], "g/cm³", 3)
+                     + (f"  (spread {units.number(c['density_spread'], 'g/cm³', 3)})" if c["density_spread"] else "")))
     return rows
 
 
-BURN_COLS = [("name", "Burn", "{}"), ("throat_mm", "Throat [mm]", "{:.2f}"),
-             ("kn_max", "Kn max", "{:.0f}"), ("p_avg_mpa", "P avg [MPa]", "{:.3f}"),
-             ("r_avg_mm_s", "r avg [mm/s]", "{:.2f}"), ("a", "a (burn)", "{:.3f}"),
-             ("n", "n (burn)", "{:.3f}"), ("density", "ρ [g/cm³]", "{:.3f}"),
-             ("c_star", "c* [m/s]", "{:.0f}")]
+BURN_COLS = [("name", "Burn", "{}", ""), ("throat_mm", "Throat", "{:.2f}", "mm"),
+             ("kn_max", "Kn max", "{:.0f}", ""), ("p_avg_mpa", "P avg", "{:.3f}", "MPa"),
+             ("r_avg_mm_s", "r avg", "{:.2f}", "mm/s"), ("a", "a (burn)", "{:.3f}", ""),
+             ("n", "n (burn)", "{:.3f}", ""), ("density", "ρ", "{:.3f}", "g/cm³"),
+             ("c_star", "c*", "{:.0f}", "m/s")]
 
 
 def burn_table(c: dict) -> tuple[list[str], list[list[str]]]:
-    head = [h for _, h, _ in BURN_COLS]
+    head = [h + (f" [{units.name(u)}]" if u else "") for _, h, _, u in BURN_COLS]
     body = []
     for r in c["burns"]:
         cells = []
-        for k, _, fmt in BURN_COLS:
+        for k, _, fmt, u in BURN_COLS:
             v = r.get(k)
-            cells.append("-" if v in (None, "") else v if isinstance(v, str) else fmt.format(v))
+            if k == "a" and v is not None:       # its unit depends on n
+                cells.append(units.law_a_text(v, r["n"]).split(" ")[0])
+                continue
+            cells.append("-" if v in (None, "") else v if isinstance(v, str)
+                         else units.fmt(v, fmt, u))
         if cells[0] == "-":
             cells[0] = Path(r["file"]).stem
         body.append(cells)
@@ -186,8 +192,9 @@ def plot(c: dict, fig):
     import matplotlib
     cmap = matplotlib.colormaps["tab10"]
     for i, ((p, r), row) in enumerate(zip(c["_curves"], c["burns"])):
-        ax.scatter(p, r, s=3, alpha=0.35, color=cmap(i % 10))
-        ax.plot(row["p_avg_mpa"], row["r_avg_mm_s"], "D", ms=8, color=cmap(i % 10),
+        ax.scatter(units.value(p, "MPa"), units.value(r, "mm/s"), s=3, alpha=0.35, color=cmap(i % 10))
+        ax.plot(units.value(row["p_avg_mpa"], "MPa"), units.value(row["r_avg_mm_s"], "mm/s"),
+                "D", ms=8, color=cmap(i % 10),
                 mec="black", mew=0.6, label=row["name"] or Path(row["file"]).stem)
     allp = [row["p_avg_mpa"] for row in c["burns"]] + \
         [float(v) for p, _ in c["_curves"] for v in (p.min(), p.max()) if p.size]
@@ -195,11 +202,11 @@ def plot(c: dict, fig):
     for f, style, label in ((c["avg_fit"], "-", "average points"),
                             (c["curve_fit"], "--", "full curves")):
         if f:
-            ax.plot(pp, f["a"] * pp ** f["n"], style, color="black", lw=1.4,
-                    label=f"{label}: r = {f['a']:.3f}·P^{f['n']:.3f}  (R² {f['r2']:.3f})")
+            ax.plot(units.value(pp, "MPa"), units.value(f["a"] * pp ** f["n"], "mm/s"), style, color="black", lw=1.4,
+                    label=f"{label}: {units.law_text(f['a'], f['n'])}  (R² {f['r2']:.3f})")
     for v in (c["p_min"], c["p_max"]):
         if v:
-            ax.axvline(v, color="#999", lw=0.8, ls=":")
+            ax.axvline(units.value(v, "MPa"), color="#999", lw=0.8, ls=":")
     ax.set_xscale("log")
     ax.set_yscale("log")
     for axis in (ax.xaxis, ax.yaxis):
@@ -208,8 +215,8 @@ def plot(c: dict, fig):
         axis.set_major_formatter(fmt)
         axis.set_minor_locator(LogLocator(subs=(2, 3, 5)))
         axis.set_minor_formatter(fmt)
-    ax.set_xlabel("Chamber pressure (abs) [MPa]")
-    ax.set_ylabel("Burn rate [mm/s]")
+    ax.set_xlabel(f"Chamber pressure (abs) [{units.name('MPa')}]")
+    ax.set_ylabel(f"Burn rate [{units.name('mm/s')}]")
     ax.grid(alpha=0.3, which="both")
     ax.legend(fontsize=8, loc="upper left")
     ax.set_title(f"Burn rate law: {c['propellant'] or 'propellant'}  ({len(c['burns'])} burns)")

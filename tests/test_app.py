@@ -1,0 +1,185 @@
+"""The app window with a simulated stand: menu, ignition only, locking, settings."""
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt6 import QtCore, QtWidgets  # noqa: E402
+
+from staticfire import app as gui, prefs, speech, units  # noqa: E402
+from staticfire.config import load_config  # noqa: E402
+from staticfire.stand import StandNode  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    from test_system import free_port
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(prefs, "user_dir", lambda kind: tmp_path / kind)
+    monkeypatch.setattr(speech, "render", lambda *a, **k: {})
+    boxes = []
+
+    def answer(kind, reply):
+        def f(parent, title, text, *a):
+            boxes.append((kind, title, text))
+            return reply
+        return f
+    B = QtWidgets.QMessageBox
+    for k in ("critical", "warning", "information"):
+        monkeypatch.setattr(B, k, answer(k, B.StandardButton.Ok))
+    monkeypatch.setattr(B, "question", answer("question", B.StandardButton.Yes))
+    monkeypatch.setattr("staticfire.direct.keep_awake", lambda: None)
+    text = (ROOT / "config.example.toml").read_text(encoding="utf-8")
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(text, encoding="utf-8")
+    cfg = load_config(cfg_file)
+    port = free_port()
+    real = gui.load_config
+
+    def with_port(path):
+        c = real(path)
+        c["radio"].update(type="udp", port=port, stand_host="127.0.0.1")
+        return c
+    monkeypatch.setattr(gui, "load_config", with_port)
+    cfg["radio"].update(type="udp", port=port)
+    cfg["screen"]["enabled"] = False
+    node = StandNode(cfg, simulate=True)
+    th = threading.Thread(target=node.run, daemon=True)
+    th.start()
+
+    def spin(cond, s=6):
+        end = time.time() + s
+        while time.time() < end:
+            qapp.processEvents()
+            if cond():
+                return True
+            time.sleep(0.01)
+        return False
+    w = gui.MainWindow(str(cfg_file))
+    w.show()
+    yield w, node, spin, boxes, tmp_path
+    w.close()
+    node.running = False
+    th.join(5)
+    units.use("metric")
+    w.deleteLater()
+    qapp.processEvents()
+
+
+def test_ignition_page_fires_and_records_nothing(env):
+    w, node, spin, boxes, tmp = env
+    assert w.page == "home" and w.client is None                    # nothing opened yet
+    w.nav["ignition"].click()
+    f = w.fire
+    assert w.page == "ignition" and spin(lambda: f.cl.link_ok and f.big.text() == "SAFE")
+    assert f.b_arm.isVisible() and not f.info.isVisible() and not f.b_rec.isVisible()
+    assert not f.glw.isVisible() and not f.b_arm.isEnabled()
+    f.chk_clear.setChecked(True)
+    spin(f.b_arm.isEnabled)
+    f.b_arm.click()
+    assert spin(lambda: f.big.text() == "ARMED" and f.cl.arm_key is not None)
+    # armed: every other page is locked
+    w.update_nav()
+    assert [k for k, b in w.nav.items() if b.isEnabled()] == ["ignition"]
+    assert not w.go("settings") and not w.go("station") and w.page == "ignition"
+    f.do_fire()                                                     # without SHIFT: nothing
+    assert not spin(lambda: node.state != "ARMED", 0.5)
+    f.shift = True
+    f.update_fire_button()
+    f.b_fire.click()
+    assert spin(lambda: f.big.text() == "5") and spin(lambda: f.big.text() == "2", 5)
+    assert spin(lambda: f.big.text() == "IGNITION", 4)
+    assert spin(lambda: f.big.text() == "FIRED" and "0:0" in f.big_sub.text(), 4)
+    assert spin(lambda: not f.chk_clear.isChecked(), 2)             # confirm the range again
+    assert not list(Path(node.cfg["recording"]["data_dir"]).glob("*")) and not boxes
+    # the station page is the same connection
+    assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
+    w.nav["station"].click()
+    assert w.fire is f and f.info.isVisible() and f.glw.isVisible() and f.b_rec.isVisible()
+    assert not f.chk_clear.isChecked()
+
+
+def test_escape_aborts_and_closing_while_armed_aborts(env):
+    w, node, spin, boxes, _ = env
+    w.go("ignition")
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok)
+    f.do_arm()
+    assert spin(lambda: node.state == "ARMED" and w.stand_state() == "ARMED")
+    w.escape()
+    assert spin(lambda: node.state == "SAFE")
+    assert spin(lambda: w.stand_state() == "SAFE")
+    f.do_arm()
+    assert spin(lambda: w.stand_state() == "ARMED")
+    w.close()
+    assert boxes[-1][1] == "Disconnect" and node.state == "SAFE" and w.client is None
+
+
+def test_daq_page_records_locally_and_switching_back(env):
+    w, node, spin, boxes, tmp = env
+    assert w.go("station") and spin(lambda: w.fire.cl.link_ok)
+    assert w.go("daq", sim=True)
+    assert w.kind == "daq" and spin(lambda: w.fire.mode == "external")
+    f = w.fire
+    assert not f.b_fire.isVisible() and not f.b_abort.isVisible()
+    local = w.node
+    f.cl.command("rec_start", meta={"motor": "x"})
+    assert spin(lambda: f.cl.status.get("rec"))
+    w.go("analysis")
+    w.escape()                                                      # doesn't end a recording
+    assert not spin(lambda: not local.rec.active, 0.6)
+    assert w.go("ignition")                                         # back to the radio
+    assert "save" in boxes[-1][2] and not local.rec.active and local.last_run
+    assert w.kind == "radio" and spin(lambda: w.fire.cl.link_ok)
+
+
+def test_radio_error_goes_home(env, monkeypatch):
+    w, node, spin, boxes, _ = env
+
+    def broken(cfg):
+        raise OSError("no such port")
+    monkeypatch.setattr(gui, "StationClient", broken)
+    assert not w.go("ignition") and w.page == "home" and "no such port" in boxes[-1][2]
+    assert w.client is None and w.go("settings")
+
+
+def test_bad_config_still_opens(env):
+    w, node, spin, boxes, tmp = env
+    (tmp / "config.toml").write_text("[daq\n")
+    w2 = gui.MainWindow(str(tmp / "config.toml"))
+    assert "problem" in w2.home.info.text() and w2.go("analysis") and not w2.go("station")
+    w2.close()
+
+
+def test_settings_are_applied_and_remembered(env):
+    w, node, spin, boxes, tmp = env
+    w.go("station")
+    f = w.fire
+    assert spin(lambda: "bar" in f.vals.text() and len(f.buf_t) > 50)
+    s = w.settings_page.boxes
+    s["units"].setCurrentIndex(1)
+    f.update_plots()
+    assert "psi" in f.vals.text() and "lbf" in f.vals.text()
+    assert "lbf" in f.plots[0].getAxis("left").labelText
+    i = f.plot_idx[0]
+    x, y = f.curves[i].getOriginalDataset()
+    assert y[-1] == pytest.approx(f.buf[i][-1] * 0.22481, rel=1e-3)
+    assert f.info.throat.suffix() == " in" and w.analysis.info.throat.suffix() == " in"
+    s["theme"].setCurrentIndex(2)
+    assert gui.theme.is_dark()
+    s["live"].setCurrentIndex(1)
+    w.settings_page.chk_voice.setChecked(False)
+    assert not w.voice.enabled
+    w2 = gui.MainWindow(w.cfg_path)
+    assert w2.settings == {"units": "imperial", "theme": "dark", "live": "white",
+                           "start": "home", "voice": False} and not w2.voice.enabled
+    w2.close()
+    (tmp / "settings" / "app.json").write_text('{"units": "cubits", "voice": 3}')
+    assert gui.load_settings() == gui.SETTINGS
+    s["theme"].setCurrentIndex(1)
+    assert not gui.theme.is_dark()

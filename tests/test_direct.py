@@ -243,3 +243,68 @@ def test_stop_after_ignition(tmp_path, mode):
     finally:
         node.running = False
         th.join(5)
+
+
+# ------------------------------------------------------------------ ignition only
+
+def test_ignition_only_records_nothing(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    cfg["safety"]["countdown_s"] = 1
+    n = iter(range(1, 100))
+
+    def cmd(c, **kw):
+        return node.handle_cmd({"id": next(n), "cmd": c, **kw})
+    try:
+        # same guards as a recorded test: key, continuity
+        ack = cmd("arm", record=False)
+        assert ack["ok"] and node.state == "ARMED" and not node.rec.active
+        assert not cmd("fire", key=ack["key"] ^ 1)["ok"] and node.state == "ARMED"
+        assert not cmd("rec_start")["ok"] and not node.rec.active
+        assert cmd("abort")["ok"] and node.state == "SAFE"
+        real, node.continuity_ok = node.continuity_ok, lambda: False
+        assert not cmd("arm", record=False)["ok"] and node.state == "SAFE"
+        node.continuity_ok = real
+        # the igniter is on for pulse_s, then straight back to SAFE
+        ev.clear()
+        key = cmd("arm", record=False)["key"]
+        assert cmd("fire", key=key)["ok"]
+        assert wait_for(lambda: node.state == "FIRING", 3) and node.igniter.state
+        t = time.monotonic()
+        assert wait_for(lambda: node.state == "SAFE", 3) and not node.igniter.state
+        assert time.monotonic() - t == pytest.approx(cfg["igniter"]["pulse_s"], abs=0.2)
+        assert names(ev) == ["armed", "countdown", "ignition", "igniter_off", "safe"]
+        assert ev[-1]["reason"] == "ignition done"
+        # ABORT while the igniter is on cuts it
+        assert cmd("arm", record=False)["msg"] == "NO IGNITER CONTINUITY"      # burnt igniter
+        node.continuity_ok = lambda: True                                       # a new one
+        key = cmd("arm", record=False)["key"]
+        cmd("fire", key=key)
+        assert wait_for(lambda: node.state == "FIRING", 3)
+        assert cmd("abort")["ok"] and node.state == "SAFE" and not node.igniter.state
+        assert not list(Path(tmp_path).iterdir())                    # no file at all
+        # not together with a manual recording, and a normal test records again
+        assert cmd("rec_start")["ok"] and not cmd("arm", record=False)["ok"]
+        cmd("rec_stop")
+        assert cmd("arm", meta={})["ok"] and node.rec.active and not node.ign_only
+    finally:
+        node.running = False
+        th.join(5)
+
+
+def test_ignition_only_disarms_on_link_loss_and_not_with_external_mode(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    try:
+        node.handle_cmd({"id": 1, "cmd": "arm", "record": False})
+        cfg["safety"]["link_timeout_s"] = 0.2
+        assert wait_for(lambda: node.state == "SAFE", 2)
+        assert ev[-1]["reason"] == "link lost" and not list(Path(tmp_path).iterdir())
+    finally:
+        node.running = False
+        th.join(5)
+    cfg, node, th, ev = start_node(tmp_path, mode="external")
+    try:
+        r = node.handle_cmd({"id": 1, "cmd": "arm", "record": False})
+        assert not r["ok"] and "cannot fire" in r["msg"] and node.state == "SAFE"
+    finally:
+        node.running = False
+        th.join(5)

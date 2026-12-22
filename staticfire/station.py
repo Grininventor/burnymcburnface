@@ -1,13 +1,11 @@
-"""Ground station GUI.
+"""Ground station GUI: the firing / live page and the analysis page. The window around
+them is in app.py.
 
     python -m staticfire.station --config config.toml
 """
 from __future__ import annotations
 
-import argparse
 import json
-import logging
-import sys
 import threading
 import time
 from collections import deque
@@ -19,13 +17,13 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import (analyze_meta, mean_throat_mm, plot as plot_analysis, plot_burn_rate,
                        set_background, summary_rows, write_report)
-from .config import MAX_POST_BURN_S, load_config
+from .config import MAX_POST_BURN_S
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
 from .testinfo import TestInfoForm, spin
-from . import prefs, speech
-from .voice import CountdownCaller, Voice, VoiceDialog
+from . import prefs, theme, units
+from .voice import CountdownCaller
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -74,11 +72,16 @@ def set_style(w, css: str) -> None:
         w.setStyleSheet(css)
 
 
-# =================================================================== Test tab
+# =================================================================== firing and live data
 
-class TestTab(QtWidgets.QWidget):
+class FiringPage(QtWidgets.QWidget):
+    """Status, firing panel and live graphs. With record off (set_record) it is the
+    ignition-only page: same firing panel, no test data, nothing saved."""
+
     def __init__(self, cfg: dict, client: StationClient, bridge: Bridge, main):
         super().__init__()
+        self.record = True
+        self.fired_at: float | None = None
         self.cfg, self.cl, self.br, self.main = cfg, client, bridge, main
         self.chans = cfg["channels"]
         self.plot_idx = [i for i, c in enumerate(self.chans) if c.get("plot", True)]
@@ -91,7 +94,7 @@ class TestTab(QtWidgets.QWidget):
         self._pending: dict[str, int] = {}
 
         root = QtWidgets.QHBoxLayout(self)
-        root.setContentsMargins(4, 4, 4, 4)
+        root.setContentsMargins(12, 12, 12, 12)
         self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         root.addWidget(self.split)
         # left column: status pinned at the top, record/firing buttons pinned at
@@ -133,7 +136,9 @@ class TestTab(QtWidgets.QWidget):
             grid.addWidget(w, i, 1)
         top.addLayout(grid)
         self.vals = QtWidgets.QLabel()
-        self.vals.setStyleSheet("font-family:monospace;font-size:13px")
+        mono = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
+        mono.setPixelSize(13)
+        self.vals.setFont(mono)
         top.addWidget(self.vals)
 
         # ---- test info: static fire or BATES characterisation burn
@@ -142,9 +147,10 @@ class TestTab(QtWidgets.QWidget):
 
         # ---- sensor selection (channels with more than one sensor in [sensors])
         self.sensor_boxes: dict[str, QtWidgets.QComboBox] = {}
+        self.sensor_box = None
         multi = [c for c in self.chans if len(c.get("sensors", [])) > 1]
         if multi:
-            sbx = QtWidgets.QGroupBox("Sensors fitted (sets the calibration)")
+            sbx = self.sensor_box = QtWidgets.QGroupBox("Sensors fitted (sets the calibration)")
             sf = QtWidgets.QFormLayout(sbx)
             for c in multi:
                 cb = QtWidgets.QComboBox()
@@ -205,22 +211,10 @@ class TestTab(QtWidgets.QWidget):
         sl.addLayout(row)
         self.b_abort = big_button("ABORT / DISARM   [Esc]", "#17202a", 64)
         sl.addWidget(self.b_abort)
-        self.ext_note = QtWidgets.QLabel(
-            "External ignition mode: fire with your own firing system.\n"
-            "STOP only stops this recording; it does NOT control the firing system.")
-        self.ext_note.setStyleSheet("color:#ba4a00;font-weight:bold")
+        self.ext_note = QtWidgets.QLabel()
         self.ext_note.setWordWrap(True)
         self.ext_note.hide()
         sl.addWidget(self.ext_note)
-        self.chk_voice = QtWidgets.QCheckBox("Voice announcements (countdown)")
-        self.chk_voice.setChecked(bool(cfg["station"].get("voice", True)))
-        vrow = QtWidgets.QHBoxLayout()
-        vrow.addWidget(self.chk_voice, 1)
-        self.b_voice = QtWidgets.QPushButton("Voice…")
-        self.b_voice.setToolTip("Choose the voice, listen to it and adjust its timing")
-        self.b_voice.clicked.connect(self.choose_voice)
-        vrow.addWidget(self.b_voice)
-        sl.addLayout(vrow)
         self.mode = None
         bottom.addWidget(sbox)
 
@@ -231,10 +225,13 @@ class TestTab(QtWidgets.QWidget):
         left.addWidget(self.log, 1)
 
         # ---- right: plots + runs
+        self.right = QtWidgets.QStackedWidget()
+        self.split.addWidget(self.right)
         right_w = QtWidgets.QWidget()
         right = QtWidgets.QVBoxLayout(right_w)
         right.setContentsMargins(6, 0, 0, 0)
-        self.split.addWidget(right_w)
+        self.right.addWidget(right_w)
+        self.right.addWidget(self._ignition_panel())
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
         self.split.setCollapsible(1, False)
@@ -251,7 +248,7 @@ class TestTab(QtWidgets.QWidget):
         self.freeze_lbl = QtWidgets.QLabel()
         self.freeze_lbl.setStyleSheet("font-weight:bold;color:#6e2c00")
         self.b_live = QtWidgets.QPushButton("▶ Back to live view")
-        self.b_live.setStyleSheet("background:white;padding:4px 10px")
+        self.b_live.setStyleSheet("background:white;color:#6e2c00;padding:4px 10px")
         fb.addWidget(self.freeze_lbl, 1)
         fb.addWidget(self.b_live)
         self.freeze_bar.hide()
@@ -272,6 +269,7 @@ class TestTab(QtWidgets.QWidget):
         right.addLayout(area, 1)
         self.curves = {}
         self.plots = []
+        self.plot_names = []              # (plot, name, unit)
         first = None
         groups: dict = {}                 # plot_group -> its shared plot
         for k, i in enumerate(self.plot_idx):
@@ -289,7 +287,8 @@ class TestTab(QtWidgets.QWidget):
                 k = 0
                 p.addLegend(offset=(10, 5))
             p.showGrid(x=True, y=True, alpha=0.3)
-            p.setLabel("left", f"{group or c['name']} [{c.get('unit', '')}]")
+            p.setLabel("left", f"{group or c['name']} [{units.name(c.get('unit', ''))}]")
+            self.plot_names.append((p, group or c["name"], c.get("unit", "")))
             p.getAxis("left").enableAutoSIPrefix(False)
             self.plots.append(p)
             if first is None:
@@ -328,24 +327,18 @@ class TestTab(QtWidgets.QWidget):
         self.b_abort.clicked.connect(self.do_abort)
         self.b_refresh.clicked.connect(self.refresh_runs)
         self.b_dl.clicked.connect(lambda: self.download(self.runs.currentText()))
-        QtGui.QShortcut(QtGui.QKeySequence("Escape"), self, activated=self.do_abort)
 
         self.br.status.connect(self.on_status)
         self.br.telem.connect(self.on_telem)
         self.br.event.connect(self.on_event)
         self.br.result.connect(self.on_result)
-        self.br.progress.connect(lambda a, b: (self.prog.setMaximum(b), self.prog.setValue(a)))
+        self.br.progress.connect(self.on_progress)
 
         sb = self.left_scroll.verticalScrollBar().sizeHint().width()
         self.left_scroll.setMinimumWidth(left_w.minimumSizeHint().width() + sb + 4)
         self.left_scroll.setMinimumHeight(120)
 
-        pick = speech.load_choice()          # made in the Voice window on this computer
-        self.voice = Voice(pick.get("voice_name", cfg["station"].get("voice_name", "")),
-                           int(max(self.cd_buttons)), self, pick.get("earlier_ms", 0))
-        self.voice_dlg = None
-        self.chk_voice.toggled.connect(lambda on: setattr(self.voice, "enabled", on))
-        self.voice.enabled = self.chk_voice.isChecked()
+        self.voice = main.voice
         self.caller = CountdownCaller(int(max(self.cd_buttons)), self.voice.lead)
         self.last_link = None
         self.shift = False
@@ -370,6 +363,65 @@ class TestTab(QtWidgets.QWidget):
         self.voice_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.refresh()
 
+    def _ignition_panel(self) -> QtWidgets.QWidget:
+        """Shown instead of the graphs for ignition only: readable from a distance."""
+        w = QtWidgets.QFrame()
+        w.setObjectName("card")
+        lay = QtWidgets.QVBoxLayout(w)
+        center = QtCore.Qt.AlignmentFlag.AlignCenter
+        self.big = QtWidgets.QLabel()
+        self.big_sub = QtWidgets.QLabel()
+        self.big_note = QtWidgets.QLabel("Ignition only: nothing is recorded.")
+        self.big_note.setObjectName("muted")
+        lay.addStretch(3)
+        for x in (self.big, self.big_sub):
+            x.setAlignment(center)
+            x.setWordWrap(True)
+            lay.addWidget(x)
+        lay.addStretch(3)
+        self.big_note.setAlignment(center)
+        lay.addWidget(self.big_note)
+        return w
+
+    def set_record(self, on: bool) -> None:
+        """False: ignition only."""
+        if on == self.record:
+            return
+        self.record = on
+        self.chk_clear.setChecked(False)
+        self.right.setCurrentIndex(0 if on else 1)
+        for w in (self.info, self.sensor_box, self.vals, self.b_tare):
+            if w is not None:
+                w.setVisible(on)
+        self.apply_mode(self.mode or "internal", say=False)
+        self.refresh()
+
+    def shut_down(self) -> None:
+        """Before the page is thrown away."""
+        for t in (self.timer, self.plot_timer, self.voice_timer):
+            t.stop()
+        QtWidgets.QApplication.instance().removeEventFilter(self)
+
+    def set_graph_colours(self, white: bool) -> None:
+        self.glw.setBackground("w" if white else "k")
+        for p in self.plots:
+            for side in ("left", "bottom"):
+                ax = p.getAxis(side)
+                ax.setPen("#555" if white else "#969696")
+                ax.setTextPen("#222" if white else "#b4b4b4")
+
+    def units_changed(self) -> None:
+        for p, name, unit in self.plot_names:
+            p.setLabel("left", f"{name} [{units.name(unit)}]")
+        self.go_live()                        # a paused graph was drawn in the old units
+        self.plot_dirty = True
+        for p in self.plots:
+            p.enableAutoRange()
+        self.refresh()
+
+    def on_progress(self, a: int, b: int) -> None:
+        self.prog.setMaximum(b)
+        self.prog.setValue(a)
 
     def meta(self) -> dict:
         return self.info.get_meta()
@@ -387,9 +439,10 @@ class TestTab(QtWidgets.QWidget):
 
         def work():
             try:
-                self.br.result.emit(tag, fn(), None)
+                out = (tag, fn(), None)
             except Exception as e:
-                self.br.result.emit(tag, None, e)
+                out = (tag, None, e)
+            self.br.result.emit(*out)
         threading.Thread(target=work, daemon=True).start()
 
     def set_sensor(self, ch: str, name: str) -> None:
@@ -428,6 +481,9 @@ class TestTab(QtWidgets.QWidget):
             self.do_arm()
 
     def do_arm(self):
+        if not self.record:
+            self.run_cmd("arm", lambda: self.cl.arm({}, record=False))
+            return
         meta = self.meta()
         if not meta["test_type"]:
             QtWidgets.QMessageBox.warning(
@@ -439,7 +495,7 @@ class TestTab(QtWidgets.QWidget):
             if QtWidgets.QMessageBox.question(
                     self, "Test info", "The analysis will be incomplete:\n\n• "
                     + "\n• ".join(probs) + "\n\nYou can still fill this in afterwards in the "
-                    "Analysis tab. Continue?") != QtWidgets.QMessageBox.StandardButton.Yes:
+                    "Analysis page. Continue?") != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self.start_collecting()
         pb = self.post_burn.value()
@@ -525,15 +581,18 @@ class TestTab(QtWidgets.QWidget):
         elif tag.startswith("download"):
             self.say(f"saved {val}")
             if tag.endswith("+analyse"):
-                self.main.analysis.load(str(val))
-                self.main.tabs.setCurrentWidget(self.main.analysis)
+                self.main.show_run(str(val))
         else:
             self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
 
     def on_status(self, st: dict):
         prev, self.state = self.state, st.get("state", "?")
-        if self.voice_dlg is not None and self.state != "SAFE":
-            self.voice_dlg.close()     # so that Esc is ABORT again
+        if self.state != "SAFE":
+            self.main.stand_busy()
+        if self.state == "FIRING" and prev != "FIRING":
+            self.fired_at = time.monotonic()     # even if its event is lost
+        elif self.state == "ARMED":
+            self.fired_at = None
         if self.state == "COUNTDOWN" and prev != "COUNTDOWN" and self.caller.said:
             self.caller.reset()        # new countdown, even if its start event was lost
         if self.state == "COUNTDOWN" and "countdown" in st:
@@ -579,7 +638,8 @@ class TestTab(QtWidgets.QWidget):
         self.shown_from = None
         for i, curve in self.curves.items():
             if i < d.shape[1]:
-                curve.setData(t - self.t_zero, d[:, i])
+                curve.setData(t - self.t_zero,
+                              units.value(d[:, i], self.chans[i].get("unit", "")))
         for p in self.plots:
             p.enableAutoRange()
         self.frozen_at = time.monotonic()
@@ -611,27 +671,6 @@ class TestTab(QtWidgets.QWidget):
         for p in self.plots:
             p.enableAutoRange()           # also undoes a zoom made with the mouse
 
-    def choose_voice(self):
-        if self.state not in ("SAFE", "NO LINK", "?"):
-            self.say("choose the voice when the stand is SAFE")
-            return
-        if self.voice_dlg is None:
-            # not modal: ABORT must stay reachable
-            self.voice_dlg = VoiceDialog(self.voice.name, self.voice.earlier_ms, self)
-            self.voice_dlg.chosen.connect(self.set_voice)
-            self.voice_dlg.finished.connect(lambda _: setattr(self, "voice_dlg", None))
-        self.voice_dlg.show()
-        self.voice_dlg.raise_()
-
-    def set_voice(self, name: str, earlier_ms: int):
-        self.voice.earlier_ms = earlier_ms
-        self.voice.use(name, fresh=not name)     # the system default may have changed
-        try:
-            speech.save_choice(name, earlier_ms)
-        except OSError as e:
-            self.say(f"could not save the voice choice: {e}")
-        self.say(f"voice: {name or 'system default'}")
-
     def voice_tick(self):
         if self.state != "COUNTDOWN" and "ignition" in self.caller.said or \
                 self.state in ("SAFE", "NO LINK"):
@@ -648,7 +687,7 @@ class TestTab(QtWidgets.QWidget):
         for i, curve in self.curves.items():
             y = np.fromiter(self.buf[i], float)
             m = min(len(t), len(y))
-            curve.setData(t[-m:], y[-m:])
+            curve.setData(t[-m:], units.value(y[-m:], self.chans[i].get("unit", "")))
 
     def on_event(self, ev: dict):
         e = ev.get("event")
@@ -694,27 +733,39 @@ class TestTab(QtWidgets.QWidget):
                 v.speak("disarmed")
             elif prev == "WAITING":
                 v.speak("stopped")
+        if e == "ignition":
+            self.fired_at = time.monotonic()
+        if e == "safe" and not self.record and ev.get("prev") in ("COUNTDOWN", "FIRING"):
+            self.chk_clear.setChecked(False)           # confirm the range again
         if e == "run_saved":
             self.freeze_on_run(ev.get("name", "run"))
             self.refresh_runs()
             if self.chk_auto.isChecked() and ev.get("name"):
                 self.download(ev["name"], analyse=True)
 
-    def apply_mode(self, mode: str) -> None:
+    def apply_mode(self, mode: str, say: bool = True) -> None:
         """Switch the firing panel between our own igniter and an external one."""
         self.mode = mode
-        ext = mode == "external"
+        ext = mode == "external" and self.record
         self.sbox.setTitle("Test (external ignition system)" if ext else "Firing")
+        self.pb_row.setVisible(self.record and not self.cfg["recording"]["until_stop"])
+        self.ext_note.setText(
+            "External ignition mode: fire with your own firing system.\n"
+            "STOP only stops this recording; it does NOT control the firing system."
+            if self.record else
+            "This stand is set up for an external firing system, so it cannot fire. To use "
+            "it for ignition, set igniter.mode = \"internal\" in its config file.")
         self.chk_clear.setVisible(not ext)
         self.cd_row.setVisible(not ext)
         self.b_fire.setVisible(not ext)
-        self.ext_note.setVisible(ext)
+        self.ext_note.setVisible(mode == "external")
         # external mode: START TEST toggles into STOP RECORDING, so the separate
         # record and abort buttons go away (Esc still stops)
-        self.b_rec.setVisible(not ext)
+        self.b_rec.setVisible(self.record and not ext)
         self.b_abort.setVisible(not ext)
         self.b_arm.setText("ARM")
-        self.say(f"stand is in {mode} ignition mode")
+        if say:
+            self.say(f"stand is in {mode} ignition mode")
 
     def refresh(self):
         st = self.cl.status
@@ -739,22 +790,22 @@ class TestTab(QtWidgets.QWidget):
                                   "font-weight:bold;border-radius:8px")
         age = self.cl.link_age
         set_text(self.link_lbl,
-                 f"<b style='color:{'#1e8449' if link else '#c0392b'}'>"
+                 f"<b style='color:{theme.c('ok' if link else 'bad')}'>"
                  f"{'OK' if link else 'LOST'}</b> ({'-' if age == float('inf') else f'{age:.1f} s'}"
                  f", bad frames {self.cl.dec.bad_frames})")
         cont = st.get("cont")
         set_text(self.cont_lbl, "n/a" if cont is None or not link else
-                 ("<b style='color:#1e8449'>OK</b>" if cont
-                  else "<b style='color:#c0392b'>OPEN</b>"))
+                 (f"<b style='color:{theme.c('ok')}'>OK</b>" if cont
+                  else f"<b style='color:{theme.c('bad')}'>OPEN</b>"))
         rec = st.get("rec") if link else ""
         rec_s = st.get("rec_s", 0)
         if st.get("daq_err"):
-            set_text(self.rec_lbl, f"<b style='color:#c0392b'>DAQ ERROR: {st['daq_err']}</b>")
+            set_text(self.rec_lbl, f"<b style='color:{theme.c('bad')}'>DAQ ERROR: {st['daq_err']}</b>")
         else:
-            set_text(self.rec_lbl, f"<b style='color:#c0392b'>● {rec} ({rec_s} s)</b>"
-                     if rec else "off")
+            set_text(self.rec_lbl, f"<b style='color:{theme.c('bad')}'>● {rec} ({rec_s} s)</b>"
+                     if rec else "off" if self.record else "off (ignition only)")
         set_text(self.ign_lbl, "none (external system)" if mode == "external" else
-                 "<b style='color:#c0392b'>ENERGISED</b>" if st.get("ign") else "off")
+                 f"<b style='color:{theme.c('bad')}'>ENERGISED</b>" if st.get("ign") else "off")
 
         # something new started (here or elsewhere): back to live. Status can lag
         # the run_saved event a little, hence the 2 s grace.
@@ -775,7 +826,7 @@ class TestTab(QtWidgets.QWidget):
         self.b_rec.setEnabled(safe or (link and bool(rec) and state == "POSTFIRE"))
 
         # ---- ARM, or START TEST / STOP RECORDING toggle (external mode)
-        if mode == "external":
+        if mode == "external" and self.record:
             if state == "WAITING":
                 set_text(self.b_arm, f"■ STOP RECORDING    {rec_s:.0f} s   [Esc]")
                 style_button(self.b_arm, "#e74c3c")
@@ -791,12 +842,13 @@ class TestTab(QtWidgets.QWidget):
         else:
             set_text(self.b_arm, "ARM")
             style_button(self.b_arm, "#d68910")
-            self.b_arm.setEnabled(safe and self.chk_clear.isChecked())
+            self.b_arm.setEnabled(safe and self.chk_clear.isChecked()
+                                  and mode != "external")
         self.update_fire_button()
         self.post_burn.setEnabled(state not in ("ARMED", "COUNTDOWN", "FIRING", "WAITING",
                                                 "POSTFIRE"))      # it is sent when arming
         self.b_tare.setEnabled(safe)
-        self.b_voice.setEnabled(state in ("SAFE", "NO LINK"))
+        set_style(self.ext_note, f"color:{theme.c('warn')};font-weight:bold")
         stand_sensors = st.get("sensors", {})
         for ch, cb in self.sensor_boxes.items():
             cb.setEnabled(safe and not rec)
@@ -825,8 +877,41 @@ class TestTab(QtWidgets.QWidget):
             self._last_seen_run = last
 
         vals = st.get("vals") or []
-        set_text(self.vals, "\n".join(f"{c['name']:<12}{v:>10.2f} {c.get('unit', '')}"
-                                      for c, v in zip(self.chans, vals)))
+        set_text(self.vals, "\n".join(
+            f"{c['name']:<12}{units.value(v, c.get('unit', '')):>10.2f} "
+            f"{units.name(c.get('unit', ''))}" for c, v in zip(self.chans, vals)))
+        if not self.record:
+            self.update_ignition_panel(state, st, col)
+
+    def update_ignition_panel(self, state: str, st: dict, col: str) -> None:
+        size, big, sub = 72, state, ""
+        ago = None if self.fired_at is None else int(time.monotonic() - self.fired_at)
+        if state == "SAFE" and self.mode == "external":
+            big, sub = "CANNOT FIRE", "This stand is set up for an external firing system."
+        elif state == "SAFE" and ago is not None:     # the motor may be burning, or hang
+            big = "FIRED"
+            sub = (f"The igniter was on {ago // 60}:{ago % 60:02d} ago.\n"
+                   "Wait before you approach, and remove the arm key first.")
+        elif state == "SAFE":
+            sub = "Check that the range is clear, then press ARM."
+        elif state == "ARMED":
+            sub = f"Hold SHIFT and click FIRE.   Auto-disarm in {st.get('arm_left', 0)} s"
+        elif state == "COUNTDOWN":
+            rem = self.caller.remaining(time.monotonic())
+            rem = st.get("countdown", 0) if rem is None else rem
+            size, big, sub = 220, str(int(-(-max(0.0, rem) // 1))), "Esc = ABORT"
+        elif state == "FIRING":
+            size, big, sub = 110, "IGNITION", "Esc = cut the igniter"
+        elif state == "NO LINK":
+            sub = "Waiting for the stand. If it was armed, it disarms by itself."
+        set_text(self.big, big)
+        set_text(self.big_sub, sub)
+        if state == "SAFE":
+            col = theme.c("ok" if big == "SAFE" else "warn" if big == "FIRED" else "bad")
+        elif state == "NO LINK":
+            col = theme.c("muted")
+        set_style(self.big, f"font-size:{size}px;font-weight:bold;color:{col}")
+        set_style(self.big_sub, "font-size:20px")
 
 
 # =================================================================== Analysis tab
@@ -841,7 +926,7 @@ class AnalysisTab(QtWidgets.QWidget):
         self.run = None
         self.res = None
         lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setContentsMargins(12, 12, 12, 12)
         split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         lay.addWidget(split)
         left_w = QtWidgets.QWidget()
@@ -964,6 +1049,13 @@ class AnalysisTab(QtWidgets.QWidget):
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Analysis", str(e))
             return
+        self.show_results()
+
+    def units_changed(self):
+        if self.res:
+            self.show_results()
+
+    def show_results(self):
         rows = summary_rows(self.res)
         self.table.setRowCount(len(rows))
         for i, (k, v) in enumerate(rows):
@@ -1133,14 +1225,15 @@ class CombineDialog(QtWidgets.QDialog):
                 continue
             if res.get("test_type") != "bates" or not res.get("p_avg_abs_mpa"):
                 bad.append(f"{Path(p).name}: not a characterisation burn with chamber "
-                           "pressure (open it in the Analysis tab, set the test type "
+                           "pressure (open it on the Analysis page, set the test type "
                            "and grain, then 'Save the test data into the run file')")
                 continue
             self.results[p] = res
             m = res.get("meta", {})
             it = QtWidgets.QListWidgetItem(
                 f"{res.get('motor') or Path(p).stem}   {m.get('propellant', '')}   "
-                f"Ø{mean_throat_mm(m.get('throat_mm'), m.get('throat_after_mm')) or 0:.2f} mm   {res['p_avg_abs_mpa']:.2f} MPa")
+                f"Ø{units.text(mean_throat_mm(m.get('throat_mm'), m.get('throat_after_mm')) or 0, 'mm', 2)}"
+                f"   {units.text(res['p_avg_abs_mpa'], 'MPa', 2)}")
             it.setData(QtCore.Qt.ItemDataRole.UserRole, p)
             it.setFlags(it.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(QtCore.Qt.CheckState.Checked)
@@ -1179,7 +1272,7 @@ class CombineDialog(QtWidgets.QDialog):
         c = self.comb
         html = "<table>" + "".join(f"<tr><td>{k}&nbsp;&nbsp;</td><td><b>{v}</b></td></tr>"
                                    for k, v in rows(c)) + "</table>"
-        html += "".join(f"<p style='color:#a04000'>{w}</p>" for w in c["warnings"])
+        html += "".join(f"<p style='color:{theme.c("warn")}'>{w}</p>" for w in c["warnings"])
         self.summary.setText(html)
         head, body = burn_table(c)
         self.table.setColumnCount(len(head))
@@ -1216,123 +1309,9 @@ class CombineDialog(QtWidgets.QDialog):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(files[0].parent)))
 
 
-# =================================================================== main window
-
-class MainWindow(QtWidgets.QMainWindow):
-    def __init__(self, cfg: dict, client: StationClient):
-        super().__init__()
-        self.cl = client
-        self.setWindowTitle("Static Fire Ground Station")
-        self.bridge = Bridge()
-        client.on_status.append(self.bridge.status.emit)
-        client.on_telem.append(self.bridge.telem.emit)
-        client.on_event.append(self.bridge.event.emit)
-        self.tabs = QtWidgets.QTabWidget()
-        self.analysis = AnalysisTab(cfg)
-        self.test = TestTab(cfg, client, self.bridge, self)
-        self.tabs.addTab(self.test, "Test / Live")
-        self.tabs.addTab(self.analysis, "Analysis")
-        self.setCentralWidget(self.tabs)
-        scr = QtGui.QGuiApplication.primaryScreen()
-        g = scr.availableGeometry() if scr is not None else QtCore.QRect(0, 0, 1400, 900)
-        self.resize(min(1400, int(g.width() * 0.95)), min(900, int(g.height() * 0.92)))
-        m = self.menuBar().addMenu("File")
-        self.menuBar().addMenu("Voice").addAction("Choose voice and timing…",
-                                                  self.test.choose_voice)
-        cfg_path = cfg.get("_config_path", "")
-
-        def open_path(p):
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(p)))
-        if cfg_path:
-            m.addAction("Open config file", lambda: open_path(cfg_path))
-            m.addAction("Show config folder", lambda: open_path(Path(cfg_path).parent))
-        m.addAction("Show data folder", lambda: open_path(cfg["station"]["data_dir"]))
-        m.addSeparator()
-        direct = cfg.get("_direct", False)
-        if direct:
-            m.addAction("Back to the radio link", lambda: self.switch_mode(False))
-        else:
-            m.addAction("Record from a T7 on this computer…", lambda: self.switch_mode(True))
-        self.cfg_path = cfg.get("_user_config", cfg_path)
-        note = "T7 on this computer, no radio.   " if direct else ""
-        if cfg_path:
-            self.statusBar().showMessage(f"{note}Config: {cfg_path}   (restart after editing)")
-
-    def switch_mode(self, direct: bool) -> None:
-        """Restart the program in direct mode (T7 on this computer) or radio mode."""
-        if direct and QtWidgets.QMessageBox.question(
-                self, "T7 on this computer",
-                "Connect the T7 to this computer by USB or network cable first.\n\n"
-                "This mode only records. Your separate ignition system fires the motor, "
-                "and this program cannot stop it.\n\nThe station will restart.") != \
-                QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-        if self.close():
-            restart(direct, self.cfg_path)
-
-    def closeEvent(self, ev):
-        st = self.cl.status.get("state")
-        if self.cl.link_ok and st not in (None, "SAFE"):
-            if QtWidgets.QMessageBox.question(
-                    self, "Quit", f"Stand is {st}. Send ABORT and quit?") != \
-                    QtWidgets.QMessageBox.StandardButton.Yes:
-                ev.ignore()
-                return
-            try:
-                self.cl.abort()
-            except Exception:
-                pass
-        self.cl.stop()
-        ev.accept()
-
-
-def restart(direct: bool, config: str) -> None:
-    args = [] if getattr(sys, "frozen", False) else ["-m", "staticfire.station"]
-    args += (["--direct"] if direct else []) + (["--config", config] if config else [])
-    QtCore.QProcess.startDetached(sys.executable, args, str(Path.cwd()))
-
-
 def main(argv=None, default_config: str | None = None) -> None:
-    ap = argparse.ArgumentParser(description="Static fire ground station")
-    ap.add_argument("--config", default=default_config or "config.toml")
-    ap.add_argument("--analyse", help="open a run file straight into the Analysis tab")
-    ap.add_argument("--direct", action="store_true",
-                    help="T7 connected to this computer: record only, no radio, no firing")
-    ap.add_argument("--connection", choices=["ANY", "USB", "ETHERNET", "WIFI"],
-                    help="with --direct: how the T7 is connected")
-    ap.add_argument("--device", help="with --direct: T7 serial number or IP address")
-    ap.add_argument("--sim", action="store_true", help="with --direct: simulate the T7")
-    a, _ = ap.parse_known_args(argv)
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    app = QtWidgets.QApplication(sys.argv)
-    if a.direct:
-        from . import direct
-        sys.exit(direct.run(app, a.config, a.sim, a.connection, a.device))
-    try:
-        cfg = load_config(a.config)
-    except Exception as e:
-        QtWidgets.QMessageBox.critical(None, "Config", f"{a.config}:\n{e}")
-        sys.exit(1)
-    try:
-        client = StationClient(cfg)
-    except Exception as e:                  # e.g. the radio isn't plugged in
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "Radio",
-                                    f"Cannot open the radio link:\n{e}")
-        box.addButton(QtWidgets.QMessageBox.StandardButton.Close)
-        b = box.addButton("Record from a T7 on this computer",
-                          QtWidgets.QMessageBox.ButtonRole.ActionRole)
-        box.exec()
-        if box.clickedButton() is b:
-            restart(True, a.config)
-        sys.exit(1)
-    client.start()
-    w = MainWindow(cfg, client)
-    if a.analyse:
-        w.analysis.load(a.analyse)
-        w.tabs.setCurrentWidget(w.analysis)
-    w.show()
-    sys.exit(app.exec())
+    from .app import main as app_main
+    app_main(argv, default_config)
 
 
 if __name__ == "__main__":

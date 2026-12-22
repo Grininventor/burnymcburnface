@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import units
 from .ballistics import Bates, burn_rate_analysis, ideal_cf
 from .runfile import load_run
 
@@ -333,7 +334,7 @@ def _fmt(res: dict, k: str, fmt: str, unit: str = ""):
     v = res.get(k)
     if v is None or (isinstance(v, float) and not math.isfinite(v)):
         return None
-    return fmt.format(v) + (f" {unit}" if unit else "")
+    return units.fmt(v, fmt, unit) + (f" {units.name(unit)}" if unit else "")
 
 
 def input_rows(res: dict) -> list[tuple[str, str]]:
@@ -344,7 +345,8 @@ def input_rows(res: dict) -> list[tuple[str, str]]:
         v = m.get(k)
         if v in (None, "", 0, 0.0):
             return None
-        return (fmt.format(v) if not isinstance(v, str) else v) + (f" {unit}" if unit else "")
+        return (units.fmt(v, fmt, unit) if not isinstance(v, str) else v) \
+            + (f" {units.name(unit)}" if unit else "")
     bates = res.get("test_type") == "bates"
     rows = [("Test type", TEST_TYPES.get(res.get("test_type", "static"), "Static fire")),
             ("Test" if bates else "Motor", g("motor")),
@@ -411,10 +413,11 @@ def summary_rows(res: dict) -> list[tuple[str, str]]:
             ("Avg chamber pressure (abs)", f("p_avg_abs_mpa", "{:.3f}", "MPa")),
             ("Avg burn rate (web / time)", f("burn_rate_avg_mm_s", "{:.2f}", "mm/s")),
             ("Burn rate coefficient a (r = a·Pⁿ)",
-             "{:.3f} mm/s·MPa⁻ⁿ".format(res["a_mm_s_mpa"]) if "n" in res else None),
+             units.law_a_text(res["a_mm_s_mpa"], res["n"]) if "n" in res else None),
             ("Pressure exponent n", "{:.3f}".format(res["n"]) if "n" in res else None),
-            ("Fit R² / pressure range", "{:.3f}  ({:.2f}–{:.2f} MPa)".format(
-                res["fit_r2"], pr[0], pr[1]) if pr else None),
+            ("Fit R² / pressure range", "{:.3f}  ({}–{})".format(
+                res["fit_r2"], units.number(pr[0], "MPa", 2), units.text(pr[1], "MPa", 2))
+             if pr else None),
         ]
     return [(k, v) for k, v in rows if v is not None]
 
@@ -479,7 +482,10 @@ def plot(res: dict, run: dict, path: str | Path | None = None, fig=None):
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    t, F, P = res["_t"], res["_F"], res["_P"]
+    t, F, P = res["_t"], units.value(res["_F"], "N"), res["_P"]
+    pu = res.get("pressure_unit", "")
+    if P is not None:
+        P = units.value(P, pu)
     t0 = res["burn_start_t"]
     pad = max(0.5, 0.3 * res["burn_time_s"])
     m = (t >= t0 - pad) & (t <= res["burn_end_t"] + pad)
@@ -504,14 +510,14 @@ def plot(res: dict, run: dict, path: str | Path | None = None, fig=None):
     ax.axvspan(0, res["burn_time_s"], color="#c0392b", alpha=0.08,
                label=f"Burn ({res['threshold_pct']:.0f} % of peak)")
     ax.set_xlabel("Time from burn start [s]")
-    ax.set_ylabel("Thrust [N]", color="#c0392b")
+    ax.set_ylabel(f"Thrust [{units.name('N')}]", color="#c0392b")
     ax.grid(alpha=0.3)
-    ax.axhline(res["avg_thrust_n"], color="#c0392b", ls="--", lw=0.8, alpha=0.6,
-               label=f"Avg {res['avg_thrust_n']:.1f} N")
+    ax.axhline(units.value(res["avg_thrust_n"], "N"), color="#c0392b", ls="--", lw=0.8, alpha=0.6,
+               label=f"Avg {units.text(res['avg_thrust_n'], 'N', 1)}")
     if P is not None:
         ax2 = ax.twinx()
         ax2.plot(t[m] - t0, P[m], color="#2471a3", lw=1.0, alpha=0.8, label="Pressure")
-        ax2.set_ylabel(f"Pressure [{res.get('pressure_unit', '')}]", color="#2471a3")
+        ax2.set_ylabel(f"Pressure [{units.name(pu)}]", color="#2471a3")
         ax2.set_ylim(bottom=min(0, float(P[m].min())))
         h2, l2 = ax2.get_legend_handles_labels()
     else:
@@ -520,7 +526,8 @@ def plot(res: dict, run: dict, path: str | Path | None = None, fig=None):
     h1, l1 = ax.get_legend_handles_labels()
     ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
     title = res.get("motor") or res.get("file", "")
-    ax.set_title(f"{title}   {res['designation']}   It = {res['total_impulse_ns']:.1f} N·s"
+    ax.set_title(f"{title}   {res['designation']}   "
+                 f"It = {units.text(res['total_impulse_ns'], 'N·s', 1)}"
                  + (f"   Isp = {res['isp_s']:.1f} s" if res.get("isp_s") else ""))
     if path is not None:
         fig.savefig(path)
@@ -536,19 +543,20 @@ def plot_burn_rate(res: dict, fig):
     ax1, ax2 = fig.subplots(1, 2)
     if "_r" in br:
         sel = br["_sel"]
-        p = br["_p_abs"] / 1e6
-        r = br["_r"] * 1000
+        p = units.value(br["_p_abs"] / 1e6, "MPa")
+        r = units.value(br["_r"] * 1000, "mm/s")
         ok = np.isfinite(r) & (r > 0)
         ax1.scatter(p[ok & ~sel], r[ok & ~sel], s=3, color="#bbbbbb",
                     label="start / tail-off (not fitted)")
         ax1.scatter(p[sel], r[sel], s=4, color="#2471a3", label="fitted")
         if "n" in res:
             pp = np.linspace(p[sel].min() * 0.9, p[sel].max() * 1.1, 50)
-            ax1.plot(pp, res["a_mm_s_mpa"] * pp ** res["n"], color="#c0392b", lw=1.8,
-                     label=f"r = {res['a_mm_s_mpa']:.3f}·P^{res['n']:.3f}  "
+            ax1.plot(pp, units.law_a(res["a_mm_s_mpa"], res["n"]) * pp ** res["n"], color="#c0392b", lw=1.8,
+                     label=units.law_text(res["a_mm_s_mpa"], res["n"]) + "  "
                            f"(R² {res['fit_r2']:.3f})")
         if res.get("p_avg_abs_mpa") and res.get("burn_rate_avg_mm_s"):
-            ax1.plot(res["p_avg_abs_mpa"], res["burn_rate_avg_mm_s"], "D", color="#d68910",
+            ax1.plot(units.value(res["p_avg_abs_mpa"], "MPa"),
+                     units.value(res["burn_rate_avg_mm_s"], "mm/s"), "D", color="#d68910",
                      ms=8, label="average point (web / burn time)")
         ax1.set_xscale("log")
         ax1.set_yscale("log")
@@ -559,15 +567,15 @@ def plot_burn_rate(res: dict, fig):
             axis.set_major_formatter(fmt)
             axis.set_minor_locator(LogLocator(subs=(2, 3, 5)))
             axis.set_minor_formatter(fmt)
-        ax1.set_xlabel("Chamber pressure (abs) [MPa]")
-        ax1.set_ylabel("Burn rate [mm/s]")
+        ax1.set_xlabel(f"Chamber pressure (abs) [{units.name('MPa')}]")
+        ax1.set_ylabel(f"Burn rate [{units.name('mm/s')}]")
         ax1.grid(alpha=0.3, which="both")
         ax1.legend(fontsize=8)
         ax1.set_title("Burn rate (pressure-integral method)")
         t = br["_t"] - br["_t"][0]
         ax2.plot(t, p, color="#2471a3", lw=1.2, label="Pc (abs)")
         ax2.set_xlabel("Time from burn start [s]")
-        ax2.set_ylabel("Chamber pressure [MPa]", color="#2471a3")
+        ax2.set_ylabel(f"Chamber pressure [{units.name('MPa')}]", color="#2471a3")
         ax2.grid(alpha=0.3)
         if "_kn" in res and "_x" in br:
             ax3 = ax2.twinx()
