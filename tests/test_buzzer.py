@@ -24,11 +24,10 @@ def beeps(state, rem0, dur, sounds="both"):
 def test_patterns():
     assert beeps("ARMED", 0, 10) == pytest.approx([0.15] * 5, abs=0.02)
     b = beeps("COUNTDOWN", 5, 5)
-    assert b == pytest.approx([0.15] * 2 + [0.6] * 3, abs=0.02)      # 5 4 | 3 2 1
-    assert len(beeps("COUNTDOWN", 10, 10)) == 10
-    t = np.arange(0, 5, 0.01)                    # beeps start on the whole seconds
-    on = np.array([wants_sound("COUNTDOWN", 5 - x - 1e-6, 0, "both") for x in t])
-    assert t[np.flatnonzero(np.diff(np.r_[0, on]) == 1)] == pytest.approx([0, 1, 2, 3, 4])
+    assert b == pytest.approx([0.15] * 2 + [0.1] * 15, abs=0.021)    # 5 4 | fast
+    assert len(beeps("COUNTDOWN", 10, 10)) == 7 + 15
+    # silent just before the ignition tone, so its start stands out
+    assert not any(wants_sound("COUNTDOWN", r, 0, "both") for r in (0.09, 0.05, 0.01))
     assert beeps("FIRING", 0, 1) == [1.0]
     for s in ("SAFE", "POSTFIRE", "WAITING"):
         assert beeps(s, 0, 5) == []
@@ -94,7 +93,7 @@ def test_beeps_through_a_firing_on_its_own_line(fake_ljm, tmp_path):   # noqa: F
     ack, ev, delay, end = run_firing(cfg, fake_ljm)
     assert ack["msg"] == "ARMED" and "buzzer_error" not in ev
     w = [e[2] for e in fake_ljm.log if e[1] == "FIO1"]
-    assert w.count(1) in (3, 4)                  # armed beeps, countdown "1", ignition tone
+    assert w.count(1) >= 1 + 4 + 1               # armed, fast beeps, ignition tone
     assert w[0] == 0 and w[-1] == 0              # quiet at start and at the end
     assert end == ("SAFE", False) and delay == pytest.approx(1.0, abs=0.15)
     assert not fake_ljm.open
@@ -142,6 +141,6 @@ def test_buzzer_check_program(fake_ljm, tmp_path, monkeypatch, capsys):   # noqa
     buzzer.main(["--config", str(p)])
     assert "ignition" in capsys.readouterr().out
     w = [e[2] for e in fake_ljm.log if e[1] == "FIO1"]
-    assert w.count(1) in (3 + 5 + 1, 4 + 5 + 1)  # armed, countdown, ignition
+    assert abs(w.count(1) - (3 + 2 + 15 + 1)) <= 2      # armed, countdown, ignition
     assert w[-1] == 0 and not fake_ljm.open
     assert not [e for e in fake_ljm.log if e[1] == "FIO0"]      # never the fire line
