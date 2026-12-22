@@ -41,6 +41,9 @@ class FakeLJM:
     def getHandleInfo(self, h):
         return (7, 1, 470012345, 0, 0, 64)
 
+    def numberToIP(self, n):
+        return "0.0.0.0"
+
     def eWriteName(self, h, name, value):
         self.log.append(("w", name, value))
         if name[:3] in ("FIO", "EIO", "CIO", "MIO"):
@@ -224,6 +227,60 @@ def test_t7_full_fire_through_stand(fake_ljm, tmp_path):
     assert fio[-1][0] == "r"                        # and left floating (safe) at the end
     runs = list((tmp_path / "stand").glob("run_*.npz"))
     assert runs, "run file saved"
+
+
+def test_t7check_reads_without_touching_dio(fake_ljm, capsys):
+    from staticfire import t7check
+    fake_ljm.regs.update(HARDWARE_INSTALLED=15, FIRMWARE_VERSION=1.03,
+                         TEMPERATURE_DEVICE_K=300.0)
+    cfg_path = str(ROOT / "config.t7.example.toml")
+    assert t7check.main(["--config", cfg_path, "--seconds", "0.2"]) == 0
+    out = capsys.readouterr().out
+    assert "T7-Pro, serial 470012345, connected by USB" in out
+    assert "pressure" in out and "+0.5000 V" in out and "OK:" in out
+    assert not [e for e in fake_ljm.log if e[1][:3] in ("FIO", "EIO", "CIO", "MIO")]
+    assert not fake_ljm.open and not fake_ljm.streaming
+    fake_ljm.n_lost_every = 2
+    assert t7check.main(["--config", cfg_path, "--seconds", "0.2"]) == 1
+
+
+def test_t7_missing_driver_and_missing_device(fake_ljm, tmp_path):
+    from staticfire.hardware import T7Device
+
+    def not_found(*a):
+        raise RuntimeError("LJME_DEVICE_NOT_FOUND")
+    fake_ljm.openS = not_found
+    with pytest.raises(RuntimeError, match="cannot open the T7.*NOT_FOUND"):
+        T7Device(t7_cfg(tmp_path))
+    fake_ljm._staticLib = None           # what labjack-ljm does without the driver
+    with pytest.raises(RuntimeError, match="driver is not installed"):
+        T7Device(t7_cfg(tmp_path))
+
+
+def test_bench_mode_records_t7_and_cannot_fire(fake_ljm, tmp_path):
+    """Stand + station client on one computer, over the local loopback."""
+    from staticfire.bench import bench_config
+    from staticfire.stand import StandNode
+    from staticfire.station_client import StationClient
+    cfg = bench_config(str(ROOT / "config.t7.example.toml"))      # an internal-mode config
+    cfg["recording"]["data_dir"] = str(tmp_path / "stand")
+    cfg["station"]["data_dir"] = str(tmp_path / "station")
+    node = StandNode(cfg)
+    th = threading.Thread(target=node.run, daemon=True)
+    th.start()
+    client = StationClient(cfg)
+    got = []
+    client.on_telem.append(lambda t, d: got.append(d))
+    client.start()
+    time.sleep(1.5)
+    assert client.link_ok and got
+    client.command("arm", meta={"motor": "bench"})
+    time.sleep(1.0)
+    node.running = False
+    th.join(5)
+    client.stop()
+    assert list((tmp_path / "stand").glob("run_*.npz"))
+    assert not [e for e in fake_ljm.log if e[1][:3] in ("FIO", "EIO", "CIO", "MIO")]
 
 
 class _NullTransport:

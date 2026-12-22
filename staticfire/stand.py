@@ -597,7 +597,7 @@ class StandNode:
         status_dt = 1.0 / self.cfg["telemetry"]["status_hz"]
         next_status = 0.0
         log.info("stand node running (%s), channels: %s",
-                 "SIMULATOR" if self.simulate else "NI hardware", self.names)
+                 "SIMULATOR" if self.simulate else self.cfg["daq"]["backend"], self.names)
         try:
             while self.running:
                 data = self.tx.read(0.02)

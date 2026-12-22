@@ -10,7 +10,10 @@ Backends: "ni6008" (NI USB-6008 via nidaqmx, Windows/Linux x86),
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
+import sys
 import threading
 import time
 
@@ -143,15 +146,38 @@ def t7_ain_number(physical: str) -> int:
     return int(p[3:])
 
 
+LJM_PAGE = "https://support.labjack.com/docs/ljm-software-installer-downloads-t4-t7-t8-digit"
+
+
+def load_ljm():
+    """The LJM module, or a RuntimeError that says what to install."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):    # it prints its load errors
+            from labjack import ljm
+    except ImportError as e:
+        raise RuntimeError("the LabJack Python package is missing. Run: "
+                           f'"{sys.executable}" -m pip install labjack-ljm') from e
+    # without the driver the import succeeds, but the library handle is None
+    if getattr(ljm.ljm if hasattr(ljm, "ljm") else ljm, "_staticLib", True) is None:
+        raise RuntimeError("LabJack's LJM driver is not installed on this computer. "
+                           f"Get the installer for your system from {LJM_PAGE}")
+    return ljm
+
+
 class T7Device:
     """One shared LJM connection for the T7 (streaming + fire line)."""
 
     def __init__(self, cfg: dict):
-        from labjack import ljm
-        self.ljm = ljm
+        self.ljm = ljm = load_ljm()
         d = cfg["daq"]
-        self.handle = ljm.openS("T7", str(d.get("connection", "ANY")),
-                                str(d.get("device", "ANY")))
+        conn, ident = str(d.get("connection", "ANY")), str(d.get("device", "ANY"))
+        try:
+            self.handle = ljm.openS("T7", conn, ident)
+        except Exception as e:
+            raise RuntimeError(
+                f"cannot open the T7 (connection {conn}, device {ident}): {e}. Check the "
+                "cable (some USB cables only charge) and that no other program, such as "
+                "Kipling, is using it") from e
         info = ljm.getHandleInfo(self.handle)
         log.info("opened LabJack T7 serial %s", info[2])
         self.lock = threading.Lock()

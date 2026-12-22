@@ -61,7 +61,7 @@ def _load_csv(path: Path) -> dict:
     meta, events = {}, []
     header_lines = []
     cols: list[str] = []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 h = line[1:].strip()
@@ -97,15 +97,15 @@ def export_csv(run: dict, path: str | Path) -> Path:
     header = (f"meta={json.dumps(run['meta'])}\nevents={json.dumps(run['events'])}\n"
               + ",".join(cols))
     np.savetxt(path, np.column_stack([run["t"], run["eng"]]), delimiter=",",
-               header=header, comments="#", fmt="%.6g")
+               header=header, comments="#", fmt="%.6g", encoding="utf-8")
     # np.savetxt prefixes every header line with '#', including the column line;
     # rewrite so the column line is plain.
-    text = path.read_text().splitlines(keepends=True)
+    text = path.read_text(encoding="utf-8").splitlines(keepends=True)
     for i, line in enumerate(text):
         if line.startswith("#t [s]") or line.startswith("# t [s]"):
             text[i] = line.lstrip("# ")
             break
-    path.write_text("".join(text))
+    path.write_text("".join(text), encoding="utf-8")
     return path
 
 

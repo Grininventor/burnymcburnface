@@ -277,18 +277,40 @@ retries, lower it; if the link is clean and you set up flow control, try raising
 
 ## Installation
 
+### T7 / T7-Pro plugged into this computer (Mac or Windows)
+Install LabJack's **LJM driver** first:
+[Mac with Apple processor](https://support.labjack.com/docs/ljm-software-installer-macos-arm64),
+[Intel Mac](https://support.labjack.com/docs/ljm-software-installer-macos-x64),
+[Windows](https://support.labjack.com/docs/ljm-software-installer-windows).
+
+**Windows:** install Python 3.11+, double-click `setup\windows_setup.bat` once, then
+`setup\windows_start.bat` to run.
+
+**Mac:**
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-station.txt -r requirements-stand-t7.txt
+.venv/bin/python -m staticfire.t7check      # finds the T7, shows readings, tests streaming
+.venv/bin/python -m staticfire.bench        # live graphs, recording and analysis
+```
+- `t7check` only reads. `--watch` keeps showing live values; `--connection WIFI --device <IP>`
+  uses the T7-Pro's Wi-Fi.
+- `bench` runs the stand and the station together with no radio. It uses external-ignition
+  mode whatever the config says, so it **cannot fire an igniter**. **START TEST** records.
+- Both use `config.toml` if it is a T7 config, otherwise `config.t7.example.toml`.
+- Inputs with nothing connected float and show random voltages. To check a channel, link
+  AINn and AIN(n+1) to GND (reads 0 V).
+
 ### Stand: Raspberry Pi + LabJack T7
-1. Raspberry Pi OS (64-bit) on a Pi 4 or 5. Power it from a good power bank or a 12 V
-   battery with a 5 V / 3 A converter.
-2. Install LabJack's **LJM library for Linux ARM** from labjack.com (it includes the
-   USB rules). Plug in the T7 and check it is found, e.g. with LabJack's Kipling.
-3. Copy this folder to the Pi, then:
-   ```bash
-   python3 -m venv .venv
-   .venv/bin/pip install -r requirements-stand-t7.txt
-   cp config.t7.example.toml config.toml        # edit channels, radio port
-   sudo usermod -aG dialout $USER                # serial radio access, then log out/in
-   ```
+1. Raspberry Pi OS Bookworm or later (Python 3.11+). LabJack has drivers for every Pi, but
+   a Pi 1 / Zero gets a much older one (LJM 1.17); a Pi 3 or newer is preferable, with the
+   64-bit OS. A Zero 2 W should work too (64-bit Lite OS, micro-USB OTG adapter), but is
+   untested. `cat /proc/device-tree/model` prints the model. Power it from a good power
+   bank or a 12 V battery with a 5 V converter rated for that Pi.
+2. Copy this folder to the Pi and run `bash setup/pi_setup.sh`. It installs the Python
+   packages and downloads and installs LJM for that Pi.
+3. Edit `config.toml` (channels, radio port), replug the T7 and check it:
+   `.venv/bin/python -m staticfire.t7check`. If it reports lost samples, lower `daq.rate_hz`.
 4. Dry run with no igniter connected: `.venv/bin/python -m staticfire.stand --config config.toml`
 5. Start it automatically at boot, so there's no screen or keyboard at the stand: edit
    the paths and user in `docs/staticfire-stand.service`, then
@@ -310,8 +332,8 @@ relying on it.
 2. Install Python 3.11+, then: `pip install -r requirements-stand-6008.txt`
 3. Copy `config.example.toml` to `config.toml`.
 
-A LabJack T7 also works on a laptop (Windows, macOS or Linux): install LJM from
-labjack.com and use the T7 config.
+A LabJack T7 also works as the stand on a laptop (Windows, macOS or Linux): set it up as
+above and run `python -m staticfire.stand --config config.toml`.
 
 ### Station (Windows, macOS or Linux)
 `pip install -r requirements-station.txt`, and use **the same config file as the stand**

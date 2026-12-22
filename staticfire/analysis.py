@@ -507,7 +507,7 @@ def export_eng(res: dict, run: dict, path: str | Path, n_points: int = 40) -> Pa
         lines.append(f"   {ti:.4f} {fi:.2f}")
     lines[-1] = f"   {pts[-1]:.4f} 0.00"
     lines.append(";")
-    Path(path).write_text("\n".join(lines) + "\n")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return Path(path)
 
 
@@ -523,14 +523,15 @@ def write_report(run: dict, res: dict, out_dir: str | Path | None = None) -> dic
         "md": out / f"{stem}_report.md",
     }
     plot(res, run, paths["png"])
-    paths["json"].write_text(json.dumps(public(res), indent=2, default=float))
+    paths["json"].write_text(json.dumps(public(res), indent=2, default=float),
+                             encoding="utf-8")
     export_eng(res, run, paths["eng"])
     md = [f"# {TEST_TYPES.get(res.get('test_type', 'static'))}: {res.get('motor') or stem}", "",
           f"Source: `{src.name}`  ", f"Notes: {run.get('meta', {}).get('notes', '')}", "",
           "| Quantity | Value |", "|---|---|"]
     md += [f"| {k} | {v} |" for k, v in input_rows(res) + summary_rows(res)]
     md += ["", f"![thrust curve]({paths['png'].name})", ""]
-    paths["md"].write_text("\n".join(md))
+    paths["md"].write_text("\n".join(md), encoding="utf-8")
     return {k: str(v) for k, v in paths.items()}
 
 

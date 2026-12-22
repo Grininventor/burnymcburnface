@@ -197,7 +197,7 @@ class StationClient:
         if rec_name and rec_name != self._backup_name:
             self._close_backup()
             p = self.data_dir / f"{rec_name}_live.csv"
-            self._backup_f = open(p, "a", buffering=1)
+            self._backup_f = open(p, "a", buffering=1, encoding="utf-8")
             if p.stat().st_size == 0:
                 self._backup_f.write(f"#meta={json.dumps({'source': 'radio live backup'})}\n")
                 cols = ["t [s]"] + [f"{c['name']} [{c.get('unit', '')}]" for c in self.chans]

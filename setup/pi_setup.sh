@@ -1,0 +1,51 @@
+#!/bin/bash
+# Sets up a Raspberry Pi (1, 2, 3 or newer) as the T7 stand computer.
+#   bash setup/pi_setup.sh
+# Installs Python packages with apt, and LabJack's LJM driver (downloaded from
+# files.labjack.com) if it is missing. Asks for your password (sudo).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tr -d '\0' < /proc/device-tree/model 2>/dev/null || true; echo
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  echo "Python 3.11 or newer is needed. Install a current Raspberry Pi OS (Bookworm or later)."
+  exit 1
+fi
+
+# numpy from apt: building it with pip takes hours on an old Pi
+sudo apt-get update
+sudo apt-get install -y python3-venv python3-numpy python3-serial libusb-1.0-0 unzip curl
+[ -d .venv ] || python3 -m venv --system-site-packages .venv
+.venv/bin/pip install -r requirements-stand-t7.txt
+
+if ! ldconfig -p | grep -q libLabJackM; then
+  base=https://files.labjack.com/installers/LJM/Linux
+  # Use the architecture of the installed OS, not of the kernel: a 32-bit
+  # Raspberry Pi OS can run a 64-bit kernel, and it calls ARMv6 "armhf" too.
+  case "$(dpkg --print-architecture)" in
+    arm64) url="$base/AArch64/release/LabJack-LJM_2025-05-07.zip" ;;
+    armhf) if [ "$(uname -m)" = armv6l ]; then
+             url="$base/ARMv6/release/LabJackM-1.1700-Raspbian-Linux-ARMv6.tar.gz"
+           else
+             url="$base/ARMv7:ARMhf/beta/LabJack-LJM_2023-11-21.zip"
+           fi ;;
+    *) echo "No LJM installer known for this system. See https://support.labjack.com"; exit 1 ;;
+  esac
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading $url"
+  curl -fL "$url" -o "$tmp/ljm"
+  case "$url" in *.zip) unzip -q "$tmp/ljm" -d "$tmp/x" ;;
+                 *) mkdir "$tmp/x"; tar -xzf "$tmp/ljm" -C "$tmp/x" ;; esac
+  run=$(find "$tmp/x" -name '*.run' | head -1)
+  [ -n "$run" ] || { echo "No installer found in the download"; exit 1; }
+  chmod +x "$run"
+  case "$url" in *ARMv6*) (cd "$(dirname "$run")" && sudo "$run") ;;
+                 *) (cd "$(dirname "$run")" && sudo "$run" -- --without-kipling) ;; esac
+  sudo ldconfig
+fi
+
+sudo usermod -aG dialout "$USER"          # serial radio access, after the next login
+[ -f config.toml ] || cp config.t7.example.toml config.toml
+echo
+echo "Unplug and replug the T7, then check it with:"
+echo "  .venv/bin/python -m staticfire.t7check"

@@ -5,6 +5,8 @@ import copy
 import tomllib
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
 DEFAULTS: dict = {
     "daq": {
         "backend": "ni6008",      # "ni6008" or "labjack_t7"
@@ -209,3 +211,15 @@ def validate(cfg: dict) -> None:
         cfg["safety"]["require_continuity"] = False
     if cfg["igniter"]["pulse_s"] > 5:
         raise ValueError("igniter pulse_s > 5 s is not allowed")
+
+
+def load_t7_config(path: str | None = None) -> dict:
+    """The given config, else ./config.toml if it is for a T7, else the T7 example."""
+    if path is None and Path("config.toml").exists():
+        cfg = load_config("config.toml")
+        if cfg["daq"]["backend"] == "labjack_t7":
+            return cfg
+    cfg = load_config(path or ROOT / "config.t7.example.toml")
+    if cfg["daq"]["backend"] != "labjack_t7":
+        raise ValueError(f"{path} is not for a T7 (daq.backend = {cfg['daq']['backend']!r})")
+    return cfg
