@@ -207,7 +207,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
     ia = np.flatnonzero(a10)
     action_time = float(t[ia[-1]] - t[ia[0]]) if ia.size else t_burn
 
-    test_type = meta.get("test_type", "static")
+    test_type = meta.get("test_type") or "static"         # "": not chosen yet
     res: dict = {
         "file": Path(run.get("path", "")).name,
         "motor": meta.get("motor", ""),

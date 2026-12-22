@@ -219,6 +219,8 @@ def test_stop_after_ignition(tmp_path, mode):
     cfg, node, th, ev = start_node(tmp_path, mode=mode)
     cfg["safety"]["countdown_s"] = 1
 
+    assert "imp" not in node.status()
+
     def stop(cid):
         return node.handle_cmd({"id": cid, "cmd": "rec_stop"})
     try:
@@ -238,6 +240,8 @@ def test_stop_after_ignition(tmp_path, mode):
         assert safe["reason"] == "test complete (stopped)"
         res = analyze(load_run(str(tmp_path / node.last_run)))
         assert 200 < res["total_impulse_ns"] < 330
+        # the live figure, added up at the stand
+        assert node.status()["imp"] == pytest.approx(res["total_impulse_ns"], rel=0.04)
         time.sleep(0.5)
         assert names(ev).count("run_saved") == 1
     finally:

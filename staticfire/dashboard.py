@@ -137,6 +137,175 @@ class ValueCard(QtWidgets.QFrame):
                                        if math.isfinite(peak) else "–"))
 
 
+def show_clock(t: float | None) -> str:
+    """Test time: T- before ignition, T+ after."""
+    if t is None:
+        return "–"
+    return f"T- {max(0.0, -t):.1f}" if t <= 0 else f"T+ {t:.1f}"
+
+
+def show_impulse(x: float | None) -> str:
+    return f"{show_number(x, 'N·s') if x is not None else '–'} {units.name('N·s')}"
+
+
+class ClockCard(QtWidgets.QFrame):
+    """Time to or since ignition, and the impulse so far."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("panel")
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(2)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(caption("Test clock"), 1)
+        self.b_window = QtWidgets.QToolButton()
+        self.b_window.setText("⧉ Window")
+        self.b_window.setAutoRaise(True)
+        self.b_window.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.b_window.setToolTip("Only the figures, in a small window: to film the screen, or "
+                                 "to put over a video")
+        top.addWidget(self.b_window)
+        lay.addLayout(top)
+        lay.addStretch(1)
+        self.val = QtWidgets.QLabel("–")
+        self.imp = QtWidgets.QLabel()
+        self.imp.setObjectName("muted")
+        self.imp.setToolTip("Thrust added up at the stand from ignition to burnout.\n"
+                            "The analysis gives the exact value")
+        lay.addWidget(self.val)
+        lay.addWidget(self.imp)
+        lay.addStretch(1)
+
+    def show_values(self, t: float | None, imp: float | None, running: bool) -> None:
+        set_text(self.val, show_clock(t))
+        set_style(self.val, "font-size:32px;font-weight:500;color:"
+                  + theme.c("text" if running else "muted"))
+        set_text(self.imp, "impulse " + show_impulse(imp))
+
+
+class TelemetryWindow(QtWidgets.QWidget):
+    """Only the figures, in a window of its own to film or to put over a video. It never
+    takes the keyboard, so SHIFT, Space and Esc keep working in the main window."""
+
+    def __init__(self, chans: list[dict], idx: list[int]):
+        super().__init__(None, QtCore.Qt.WindowType.Window
+                         | QtCore.Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground)
+        self.setWindowTitle("Static Fire: Telemetry")
+        self.chans = chans
+        self.main_idx = [i for i in idx if kind_of(chans[i]) in ("thrust", "pressure")]
+        self.temps = [i for i in idx if kind_of(chans[i]) == "temperature"]
+        lay = QtWidgets.QVBoxLayout(self)
+        self.lay = lay
+        self.state = QtWidgets.QLabel()
+        self.state.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.state)
+        self.big: list = []
+        self.small: list = []
+        self.rows: dict = {}
+        self._row("clock", "Time", self.big)
+        for i in self.main_idx:
+            self._row(i, chans[i]["name"].replace("_", " ").capitalize(), self.big)
+        lay.addWidget(self._line())
+        self._row("imp", "Impulse", self.small)
+        for i in self.main_idx:
+            self._row(("peak", i), f"Peak {chans[i]['name'].replace('_', ' ')}", self.small)
+        if self.temps:
+            self._row("temp", "Hottest" if len(self.temps) > 1 else "Temperature", self.small)
+        lay.addWidget(self._line())
+        for key, text in (("cont", "Igniter"), ("sw", "Arm switch"), ("ign", "Fire output"),
+                          ("rec", "Recording"), ("link", "Link")):
+            self._row(key, text, self.small)
+        lay.addStretch(1)
+        self.date = QtWidgets.QLabel()
+        self.date.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.date)
+        self.need = 105 + 17 * len(self.big) + 11.5 * len(self.small)     # height at size 1
+        self.resize(340, round(self.need))
+        self.setMinimumSize(220, 300)
+
+    @staticmethod
+    def _line() -> QtWidgets.QFrame:
+        w = QtWidgets.QFrame()
+        w.setObjectName("row")
+        w.setFixedHeight(1)
+        return w
+
+    def _row(self, key, text: str, group: list) -> None:
+        row = QtWidgets.QWidget()
+        h = QtWidgets.QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        name, val = QtWidgets.QLabel(text), QtWidgets.QLabel("–")
+        h.addWidget(name)
+        h.addStretch(1)
+        h.addWidget(val)
+        group += [name, val]
+        for w in (name, val):                  # the window sets the size, not the text
+            w.setMinimumWidth(1)
+        self.rows[key] = (row, val)
+        self.lay.addWidget(row)
+
+    def resizeEvent(self, ev) -> None:
+        """The text grows with the window, to be readable in a video."""
+        self.k = k = max(0.5, min(self.width() / 340, self.height() / self.need))
+        m = round(14 * k)
+        self.lay.setContentsMargins(m, m, m, m)
+        self.lay.setSpacing(round(5 * k))
+        for w in self.big:
+            set_style(w, f"font-size:{round(23 * k)}px;font-weight:500")
+        for w in self.small:
+            set_style(w, f"font-size:{round(14 * k)}px")
+        set_style(self.date, f"font-size:{round(12 * k)}px;color:{theme.c('muted')}")
+
+    def _set(self, key, text: str, color: str = "") -> None:
+        val = self.rows[key][1]
+        set_text(val, text)
+        size = "font-size:%dpx;" % round((23 if val in self.big else 14) * self.k) \
+            + ("font-weight:500;" if val in self.big else "")
+        set_style(val, size + (f"color:{theme.c(color)}" if color else ""))
+
+    def show_values(self, st: dict, link: bool, state: str, colour: str, clock: float | None,
+                    vals: list, peaks: np.ndarray, rate: float, age: float) -> None:
+        if not hasattr(self, "k"):
+            return
+        set_text(self.state, state + (" (SIM)" if st.get("sim") else ""))
+        set_style(self.state, f"background:{colour};color:white;font-weight:bold;"
+                              f"font-size:{round(20 * self.k)}px;border-radius:6px;"
+                              f"padding:{round(6 * self.k)}px")
+
+        def number(i: int, x) -> str:
+            u = self.chans[i].get("unit", "")
+            return f"{show_number(x, u)} {units.name(u)}"
+        self._set("clock", show_clock(clock) + (" s" if clock is not None else ""))
+        for i in self.main_idx:
+            self._set(i, number(i, vals[i]) if i < len(vals) and vals[i] is not None else "–")
+            self._set(("peak", i), number(i, peaks[i]) if math.isfinite(peaks[i]) else "–")
+        self._set("imp", show_impulse(st.get("imp")))
+        if self.temps:
+            t = [i for i in self.temps if i < len(vals) and vals[i] is not None
+                 and math.isfinite(vals[i])]
+            i = max(t, key=lambda k: vals[k]) if t else None
+            self._set("temp", number(i, vals[i]) if i is not None else "–")
+        fires = st.get("mode") != "external"
+        self.rows["cont"][0].setVisible(fires and st.get("cont") is not None)
+        self.rows["ign"][0].setVisible(fires)
+        self.rows["sw"][0].setVisible("sw" in st)
+        yes = link and bool(st.get("cont"))
+        self._set("cont", ("OK" if yes else "OPEN") if link else "–",
+                  ("ok" if yes else "bad") if link else "")
+        for key, on in (("sw", st.get("sw")), ("ign", st.get("ign"))):
+            self._set(key, ("ON" if on else "off") if link else "–", "bad" if link and on else "")
+        rec = link and bool(st.get("rec"))
+        self._set("rec", f"{st.get('rec_s', 0):.0f} s" if rec else "off" if link else "–",
+                  "bad" if rec else "")
+        self._set("link", f"{rate:.0f} Hz, {age:.1f} s ago" if link else "NO LINK",
+                  "" if link else "bad")
+        set_text(self.date, time.strftime("%Y-%m-%d   %H:%M:%S"))
+
+
 class SensorTile(QtWidgets.QFrame):
     """Whether a channel delivers usable values. Only what the software can see: an input
     with nothing connected may still read a value in range."""
@@ -209,6 +378,7 @@ class LinkMonitor(QtWidgets.QFrame):
             lay.addWidget(row)
         lay.addStretch(1)
         self.hist: deque = deque()
+        self.rate = 0.0
 
     def refresh(self, cl) -> None:
         now = time.monotonic()
@@ -219,6 +389,7 @@ class LinkMonitor(QtWidgets.QFrame):
         ref = next(h for h in reversed(self.hist) if now - h[0] >= 1.5 or h is self.hist[0])
         dt = now - ref[0]
         rate = (cl.telem_samples - ref[1]) / dt if dt > 0.5 else 0
+        self.rate = rate
         g, n = good - self.hist[0][2], lost - self.hist[0][3]
         loss = 100 * n / (g + n) if g + n else 0.0
         age = cl.link_age

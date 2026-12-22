@@ -253,8 +253,7 @@ def test_shift_space_on_the_station_page_but_not_while_typing(env):
     w.activateWindow()
     f = w.fire
     assert spin(lambda: f.cl.link_ok and QtWidgets.QApplication.activeWindow() is w)
-    f.do_arm()                                                      # no test type yet
-    assert boxes.pop()[1] == "Test type" and f.info.type.isVisible()       # shows where
+    f.show_setup()
     f.info.type.setCurrentIndex(1)
     f.info.name.setFocus()
     f.do_arm()
@@ -319,3 +318,54 @@ def test_hold_shift_or_hands_free(env):
     assert spin(lambda: node.state == "SAFE", 1)
     key(w, K.Key_Shift, press=False)
     assert node.igniter.fire_time is None and not boxes
+
+
+def test_clock_impulse_and_telemetry_window(env):
+    w, node, spin, boxes, _ = env
+    w.go("station")
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok and f.state == "SAFE")
+    assert f.test_time() == -5 and spin(lambda: f.clock_card.val.text() == "T- 5.0")
+    f.open_telemetry()
+    t = f.telemetry
+    text = lambda k: t.rows[k][1].text()                             # noqa: E731
+    assert t.windowFlags() & QtCore.Qt.WindowType.WindowDoesNotAcceptFocus
+    assert spin(lambda: text("clock") == "T- 5.0 s" and text(f.plot_idx[0]).endswith(" N"))
+    assert text("imp") == "– N·s" and not t.rows["sw"][0].isVisible()
+    f.post_burn.setValue(1)
+    f.do_arm()                                                       # no test data at all
+    f.cl.set_hold(True)
+    assert spin(lambda: f.state == "ARMED")
+    f.cl.fire(5, "free")
+    assert spin(lambda: f.state == "COUNTDOWN" and -4.5 < f.test_time() < -3, 3)
+    assert spin(lambda: node.state == "FIRING", 6)
+    t_fire = time.monotonic()
+    assert spin(lambda: f.t0 is not None, 1) and abs(f.t0 - t_fire) < 0.15
+    assert spin(lambda: text("clock").startswith("T+") and text("ign") == "ON", 1.5)
+    assert spin(lambda: f.state == "SAFE" and f.cl.status.get("imp", 0) > 200, 12)
+    a = w.analysis                                                   # downloaded and shown
+    assert spin(lambda: w.page == "analysis" and a.res is not None, 12)
+    assert a.res["total_impulse_ns"] > 200 and a.info.test_type() == "" and not boxes
+    a.info.type.setCurrentIndex(a.info.type.findData("static"))
+    a.info.prop.setValue(150)
+    a.info.throat.setValue(8)
+    a.analyse()
+    a.save_meta()
+    assert boxes.pop()[1] == "Save test data"
+    a.load(a.run["path"])                                            # it was kept
+    assert a.res["test_type"] == "static" and a.info.prop.value() == 150
+    end = f.test_time()
+    spin(lambda: False, 0.4)
+    assert f.test_time() == end and text("clock") == f"T+ {end:.1f} s"        # it stands still
+    imp = f.cl.status["imp"]
+    units.use("imperial")
+    assert spin(lambda: text("imp").endswith("lbf·s"), 1)
+    assert float(text("imp").split()[0]) == pytest.approx(imp * 0.2248, abs=0.1)
+    node.igniter.fire_time = None                                    # a new igniter
+    spin(lambda: False, 0.5)
+    f.cl.arm({}, 0.5)                                                # the next test
+    assert spin(lambda: f.state == "ARMED" and f.t0 is None and "imp" not in f.cl.status)
+    assert spin(lambda: text("clock") == "T- 5.0 s", 1)
+    f.cl.abort()
+    assert spin(lambda: f.state == "SAFE") and f.t0 is None
+    assert w.disconnect_stand() and not t.isVisible() and f.telemetry is None

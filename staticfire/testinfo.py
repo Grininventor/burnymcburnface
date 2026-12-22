@@ -59,7 +59,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.after_burn = after_burn
         f = self.form = QtWidgets.QFormLayout(self)
         self.type = QtWidgets.QComboBox()
-        if require_choice:                  # the operator must pick the test type
+        if require_choice:                  # nothing is chosen for the operator
             self.type.addItem("— choose the test type —", "")
         for k, v in TEST_TYPES.items():
             self.type.addItem(v, k)
@@ -136,33 +136,11 @@ class TestInfoForm(QtWidgets.QGroupBox):
                        (self.liner.value() if self.liner_inc.isChecked() else 0.0))
         return self.prop.value()
 
-    def problems(self) -> list[str]:
-        """What is missing or wrong (shown before arming; not blocking)."""
-        if not self.test_type():
-            return ["choose the test type"]
-        out = []
-        if not self.prop_mass_g():
-            out.append("propellant mass is 0: no Isp" +
-                       (", density or c*" if self.test_type() == "bates" else ""))
-        if not self.throat.value():
-            out.append("throat diameter is 0: no c*, Cf" +
-                       (" or Kn" if self.test_type() == "bates" else ""))
-        if self.exit.value() and self.exit.value() <= self.throat.value():
-            out.append("exit diameter should be larger than the throat")
-        if self.test_type() == "bates":
-            if not (self.od.value() > self.idd.value() > 0 and self.length.value() > 0):
-                out.append("grain OD, core ID and length are needed for the burn rate")
-            if self.liner_inc.isChecked() and self.liner.value() >= self.weighed.value() > 0:
-                out.append("liner mass is not less than the weighed mass")
-        return out
-
     def _update(self, *_):
         chosen = bool(self.test_type())
         bates = self.test_type() == "bates"
         for w in (self.name, self.throat, self.exit, self.notes):
             self.form.setRowVisible(w, chosen)
-        set_style = "" if chosen else "QComboBox{background:#fdebd0;color:#6e2c00;font-weight:bold}"
-        self.type.setStyleSheet(set_style)
         for w in self._static_only:
             self.form.setRowVisible(w, chosen and not bates)
         for w in self._bates_only:

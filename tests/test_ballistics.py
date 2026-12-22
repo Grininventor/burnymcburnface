@@ -147,7 +147,7 @@ def test_liner_mass_is_subtracted_in_the_form():
     from staticfire.testinfo import TestInfoForm
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     f = TestInfoForm(require_choice=True)
-    assert f.problems() == ["choose the test type"]
+    assert f.test_type() == ""
     f.type.setCurrentIndex(f.type.findData("bates"))
     f.weighed.setValue(512.4)
     assert f.prop_mass_g() == pytest.approx(512.4)

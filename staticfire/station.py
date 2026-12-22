@@ -16,7 +16,8 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
-from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, SensorTile, ValueCard,
+from .dashboard import (KINDS, ClockCard, HeaderCell, LinkMonitor, LiveGraph, SensorTile,
+                        TelemetryWindow, ValueCard,
                         caption, kind_of, panel, set_style, set_text)
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
@@ -74,6 +75,8 @@ class FiringPage(QtWidgets.QWidget):
         super().__init__()
         self.record = True
         self.fired_at: float | None = None
+        self.t0: float | None = None           # ignition, on this computer's clock
+        self.t_end: float | None = None        # the test clock stopped here
         self.cfg, self.cl, self.br, self.main = cfg, client, bridge, main
         self.chans = cfg["channels"]
         self.plot_idx = [i for i, c in enumerate(self.chans) if c.get("plot", True)]
@@ -254,6 +257,7 @@ class FiringPage(QtWidgets.QWidget):
         self.b_reset.setToolTip("Clear the live graphs and peaks and restart their time at 0.\n"
                                 "Recordings are not affected")
         self.b_reset.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.telemetry: TelemetryWindow | None = None
         self.tabs.setCornerWidget(self.b_reset)
 
         self.graphs: list[LiveGraph] = []
@@ -297,6 +301,7 @@ class FiringPage(QtWidgets.QWidget):
         self.b_rec.clicked.connect(self.toggle_rec)
         self.b_live.clicked.connect(self.go_live)
         self.b_reset.clicked.connect(self.reset_graphs)
+        self.clock_card.b_window.clicked.connect(self.open_telemetry)
         self.b_arm.clicked.connect(self.arm_clicked)
         self.b_fire.clicked.connect(self.do_fire)
         self.b_abort.clicked.connect(self.do_abort)
@@ -331,6 +336,8 @@ class FiringPage(QtWidgets.QWidget):
         self.timer.start()
         self.plot_timer = QtCore.QTimer(self, interval=50, timeout=self.update_plots)
         self.plot_timer.start()
+        self.clock_timer = QtCore.QTimer(self, interval=100, timeout=self.update_clock)
+        self.clock_timer.start()
         self.voice_timer = QtCore.QTimer(self, interval=10, timeout=self.voice_tick)
         self.voice_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.refresh()
@@ -371,7 +378,10 @@ class FiringPage(QtWidgets.QWidget):
         grid.addWidget(box, 2, 0, 1, 2)
         self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
         self.monitor.setFixedWidth(200)
-        grid.addWidget(self.monitor, 0, 1, 2, 1)
+        self.clock_card = ClockCard()
+        self.clock_card.setFixedWidth(200)
+        grid.addWidget(self.clock_card, 0, 1)
+        grid.addWidget(self.monitor, 1, 1)
         grid.setRowStretch(1, 1)
         grid.setColumnStretch(0, 1)
         return page
@@ -437,9 +447,56 @@ class FiringPage(QtWidgets.QWidget):
 
     def shut_down(self) -> None:
         """Before the page is thrown away."""
-        for t in (self.timer, self.plot_timer, self.voice_timer):
+        for t in (self.timer, self.plot_timer, self.voice_timer, self.clock_timer):
             t.stop()
+        if self.telemetry is not None:
+            self.telemetry.close()
+            self.telemetry.deleteLater()
+            self.telemetry = None
         QtWidgets.QApplication.instance().removeEventFilter(self)
+
+    # ------------------------------------------------------------ test clock
+    def set_t0(self) -> None:
+        """Ignition, just now. After a countdown here its own zero is more exact than the
+        arrival of the message."""
+        now = time.monotonic()
+        rem = self.caller.remaining(now) if self.mode != "external" else None
+        self.t0 = now + rem if rem is not None and abs(rem) < 2 else now
+        self.t_end = None
+
+    def test_time(self) -> float | None:
+        """Seconds since ignition, or minus those left. Holds after the test."""
+        now = time.monotonic()
+        if self.state == "COUNTDOWN" and self.t0 is None:
+            rem = self.caller.remaining(now)
+            return None if rem is None else -max(0.0, rem)
+        if self.t0 is not None:
+            return max(0.0, (self.t_end or now) - self.t0)
+        return None if self.mode == "external" else -self.countdown_choice()
+
+    def update_clock(self) -> None:
+        win = self.telemetry
+        if win is not None and not win.isVisible():
+            win = None
+        if win is None and not self.clock_card.isVisible():
+            return
+        st, link, t = self.cl.status, self.cl.link_ok, self.test_time()
+        self.clock_card.show_values(t, st.get("imp"), self.state == "COUNTDOWN" or
+                                    self.t0 is not None)
+        if win is None:
+            return
+        # the live samples come faster than the status
+        vals = [b[-1] if b else None for b in self.buf] if link else []
+        state = self.state if link else "NO LINK"
+        win.show_values(st, link, state, STATE_COLORS.get(state, "#566573"), t, vals,
+                        self.peaks, self.monitor.rate, self.cl.link_age)
+
+    def open_telemetry(self) -> None:
+        if self.telemetry is None:
+            self.telemetry = TelemetryWindow(self.chans, self.plot_idx)
+        self.telemetry.show()
+        self.telemetry.raise_()
+        self.update_clock()
 
     def set_graph_colours(self, white: bool) -> None:
         for g in self.graphs:
@@ -517,20 +574,7 @@ class FiringPage(QtWidgets.QWidget):
         if not self.record:
             self.run_cmd("arm", lambda: self.cl.arm({}, record=False))
             return
-        meta = self.meta()
-        if not meta["test_type"]:
-            QtWidgets.QMessageBox.warning(
-                self, "Test type", "Choose the test type first (static fire or "
-                "characterisation burn) in the test setup.")
-            self.show_setup()
-            return
-        probs = self.info.problems()
-        if probs:
-            if QtWidgets.QMessageBox.question(
-                    self, "Test info", "The analysis will be incomplete:\n\n• "
-                    + "\n• ".join(probs) + "\n\nYou can still fill this in afterwards in the "
-                    "Analysis page. Continue?") != QtWidgets.QMessageBox.StandardButton.Yes:
-                return
+        meta = self.meta()                   # may be empty: it can be added in Analysis
         self.start_collecting()
         pb = self.post_burn.value()
         self.run_cmd("arm", lambda: self.cl.arm(meta, pb))
@@ -673,8 +717,16 @@ class FiringPage(QtWidgets.QWidget):
         prev, self.state = self.state, st.get("state", "?")
         if self.state != "SAFE":
             self.main.stand_busy()
+        if self.state == "ARMED" or (self.state == "WAITING" and prev != "POSTFIRE"
+                                     and prev != "WAITING"):
+            self.t0 = self.t_end = None
+        elif self.state not in ("FIRING", "POSTFIRE", "COUNTDOWN") and self.t0 is not None \
+                and self.t_end is None and prev != "WAITING":
+            self.t_end = time.monotonic()
         if self.state == "FIRING" and prev != "FIRING":
             self.fired_at = time.monotonic()     # even if its event is lost
+            if self.t0 is None:
+                self.set_t0()
         elif self.state == "ARMED":
             self.fired_at = None
             if prev != "ARMED" and isinstance(QtWidgets.QApplication.focusWidget(), (
@@ -833,6 +885,8 @@ class FiringPage(QtWidgets.QWidget):
                 v.speak("disarmed")
             elif prev == "WAITING":
                 v.speak("stopped")
+        if e in ("ignition", "thrust_detected") and (self.t0 is None or self.t_end):
+            self.set_t0()
         if e == "ignition":
             self.fired_at = time.monotonic()
         if e == "run_saved":
@@ -982,11 +1036,11 @@ class FiringPage(QtWidgets.QWidget):
                         ("cont", mode != "external"), ("ign", mode != "external")):
             cell[key].setVisible(on)
         kind = self.info.test_type()
-        if kind:
+        if not kind:
+            cell["test"].set("–", "muted")
+        else:
             cell["test"].set(self.info.name.text().strip() or
                              ("Characterisation" if kind == "bates" else "Static fire"))
-        else:
-            cell["test"].set("set type", "warn")
         cell["link"].set("OK" if link else "NO LINK", "ok" if link else "bad", True)
         cont = st.get("cont")
         if cont is None or not link:
@@ -1078,7 +1132,8 @@ class AnalysisTab(QtWidgets.QWidget):
         self.file_lbl.setWordWrap(True)
         left.addWidget(self.file_lbl)
 
-        self.info = TestInfoForm("Test data (edit, then Analyse)", after_burn=True)
+        self.info = TestInfoForm("Test data (edit, then Analyse)", require_choice=True,
+                                 after_burn=True)
         left.addWidget(self.info)
 
         obox = QtWidgets.QGroupBox("Analysis options")
@@ -1218,8 +1273,6 @@ class AnalysisTab(QtWidgets.QWidget):
         if not self.run:
             return
         meta = self.info.get_meta()
-        if not meta.get("test_type"):
-            return
         try:
             self.run["meta"] = update_meta(self.run["path"], meta)
         except Exception as e:

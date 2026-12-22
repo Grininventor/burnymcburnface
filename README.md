@@ -47,14 +47,19 @@ stand is armed, so the page with ABORT can't be left.
 
 - The live page has the state, firing controls and event log on the left, on every tab, and:
   - **Dashboard:** thrust, pressure and temperature in big figures with their peaks, a small
-    graph of thrust and pressure, every sensor, and the quality of the radio link.
+    graph of thrust and pressure, every sensor, and the quality of the radio link. The
+    **test clock** counts down, then up from ignition, and shows the impulse so far.
+  - **⧉ Window** in the test clock opens the main figures in a small window, to film the
+    screen or to put over a video. Its text grows with the window. It never takes the
+    keyboard, so SHIFT, Space and Esc still go to the main window.
   - **Thrust, Pressure, Temperature:** one tab per kind of measurement, made from the
     channels in the config file. **All graphs** shows them above each other.
   - **Test setup and runs:** test data, sensors fitted, files on the stand computer.
 - A green sensor only means that values arrive and are within the input's range. An input with
   nothing connected can look the same, so check the value itself.
 - Live peaks come from the radio data, which has fewer samples than the recording. The
-  analysis gives the exact peak.
+  live impulse is added up at the stand from every sample, but with a simpler baseline than
+  the analysis. Use the analysis for the real values.
 - Live graphs with the newest data at two thirds of the width. Zoom or drag them and they
   stay there; the **A** in a graph's lower left corner makes them follow again.
   **↺ Reset graphs** clears them and restarts their time at 0 (recordings are not affected).
@@ -553,7 +558,8 @@ python -m staticfire.station --config config.toml          # at the station
 Test procedure in the GUI:
 1. Check that the radio shows OK. Under **Sensors fitted**, pick the load cell and
    pressure transducer on the stand. With the motor not loaded, press **Tare sensors**.
-2. Choose the **test type** (ARM refuses until you do) and fill in the test info:
+2. Choose the **test type** and fill in the test info. This can wait until after the test:
+   fill it in on the **Analysis** page, press **Analyse**, then save it into the run file.
    - **Static fire**: motor name, propellant mass, throat Ø, exit Ø.
    - **Characterisation burn (BATES)**: test name, propellant, grain OD, core ID,
      grain length, number of grains, throat Ø, exit Ø, and the propellant mass. If you

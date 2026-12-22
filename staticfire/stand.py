@@ -130,6 +130,8 @@ class StandNode:
         self.thrust_idx = self.names.index(tn) if tn in self.names else None
         self.wait_start = 0.0
         self.burn: dict | None = None       # burnout watch after ignition
+        self.impulse: float | None = None   # N·s since ignition, for the live display
+        self._imp_base = 0.0                # thrust just before ignition
 
         self.file_q: queue.Queue = queue.Queue()
         self._screen_addr = ("127.0.0.1", int(cfg["screen"]["port"]))
@@ -343,6 +345,11 @@ class StandNode:
         """After ignition, end the test once thrust is back to zero, instead of
         always recording the full post_fire_s (which stays as the limit)."""
         r = self.cfg["recording"]
+        self.impulse = None
+        if self.thrust_idx is not None and self._hist.shape[0] >= 10 and not self.ign_only:
+            self._imp_base = float(np.nanmedian(self._thrust(self._hist)))
+            if np.isfinite(self._imp_base):
+                self.impulse = 0.0
         if not r.get("end_on_burnout", True) or self.thrust_idx is None \
                 or self._hist.shape[0] < 10:
             self.burn = None
@@ -352,6 +359,19 @@ class StandNode:
         self.burn = {"base": float(np.nanmedian(hist)), "noise": float(np.nanstd(hist)),
                      "peak": 0.0, "above_s": 0.0, "lit": False, "below": None,
                      "end": None, "t0": now}
+
+    def _thrust(self, volts: np.ndarray) -> np.ndarray:
+        c = self.chans[self.thrust_idx]
+        return (volts[:, self.thrust_idx] - c["offset_v"]) * c["scale"]
+
+    def _add_impulse(self, volts: np.ndarray) -> None:
+        """Every sample from ignition to burnout. Only for the display: the analysis works
+        from the file, with its own baseline."""
+        if self.impulse is None or (self.burn and self.burn["end"] is not None):
+            return
+        f = self._thrust(volts) - self._imp_base
+        if np.isfinite(f).any():                        # lost samples: the block's average
+            self.impulse += float(np.nanmean(f)) * len(f) / self.daq.rate
 
     def _watch_burn(self, volts: np.ndarray) -> None:
         """Called with the lock held for every DAQ block while FIRING/POSTFIRE."""
@@ -564,6 +584,7 @@ class StandNode:
                     self.rec.start(meta)
                 self.arm_key = secrets.randbits(31)
                 self.arm_time = time.monotonic()
+                self.impulse = None
                 self.last_hold = 0.0
                 if a:
                     self.switch_due = self.arm_time + float(a.a["servo_move_s"]) + 1.0
@@ -711,8 +732,11 @@ class StandNode:
                     self.latest_volts = volts[-1]
                     if self.state == WAITING:
                         self._detect_ignition(t0, dt, volts)
+                        if self.state == POSTFIRE:
+                            self._add_impulse(volts)
                     elif self.state in (FIRING, POSTFIRE):
                         self._watch_burn(volts)
+                        self._add_impulse(volts)
                     self._hist = np.vstack([self._hist, volts])[-int(self.daq.rate * 2):]
                 self.rec.write(t0, dt, volts)
                 self._telemetry(t0, dt, volts)
@@ -782,6 +806,8 @@ class StandNode:
             "sensors": {c["name"]: c["sensor"] for c in self.chans if c.get("sensor")},
             "vals": [round(float(v), 3) for v in self.latest_eng],
         }
+        if self.impulse is not None:
+            st["imp"] = round(self.impulse, 1)
         if self.arming:
             if self.arming.switch_line:
                 st["sw"] = self.arming.on
