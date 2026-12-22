@@ -259,7 +259,17 @@ class TestTab(QtWidgets.QWidget):
         # 1 px antialiased lines: ~100x faster to draw than 2 px (measured)
         pg.setConfigOptions(antialias=True)
         self.glw = pg.GraphicsLayoutWidget()
-        right.addWidget(self.glw, 1)
+        area = QtWidgets.QGridLayout()
+        area.addWidget(self.glw, 0, 0)
+        self.b_reset = QtWidgets.QPushButton("↺ Reset graphs")
+        self.b_reset.setToolTip("Clear the live graphs and restart their time at 0.\n"
+                                "Recordings are not affected")
+        self.b_reset.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.b_reset.setStyleSheet("background:#2c3e50;color:white;border-radius:4px;"
+                                   "padding:3px 10px;margin:3px")
+        area.addWidget(self.b_reset, 0, 0, QtCore.Qt.AlignmentFlag.AlignRight
+                       | QtCore.Qt.AlignmentFlag.AlignBottom)      # beside the time label
+        right.addLayout(area, 1)
         self.curves = {}
         self.plots = []
         first = None
@@ -312,6 +322,7 @@ class TestTab(QtWidgets.QWidget):
             "tare", lambda: self.cl.command("tare"))))
         self.b_rec.clicked.connect(self.toggle_rec)
         self.b_live.clicked.connect(self.go_live)
+        self.b_reset.clicked.connect(self.reset_graphs)
         self.b_arm.clicked.connect(self.arm_clicked)
         self.b_fire.clicked.connect(self.do_fire)
         self.b_abort.clicked.connect(self.do_abort)
@@ -348,6 +359,8 @@ class TestTab(QtWidgets.QWidget):
         self.shown_from: float | None = None
         self.burnt = False
         self.frozen_at: float | None = None
+        self.t_zero = 0.0                 # stand time shown as 0 on the graphs
+        self.zero_next = False            # the next sample received becomes 0
 
         self.timer = QtCore.QTimer(self, interval=150, timeout=self.refresh)       # labels
         self.timer.start()
@@ -529,6 +542,14 @@ class TestTab(QtWidgets.QWidget):
                 self.voice_timer.start()
 
     def on_telem(self, t, d):
+        if self.buf_t and t[0] < self.buf_t[-1] - 5:      # the stand was restarted
+            self.clear_graphs()
+            self.t_zero = 0.0
+            self.plots[-1].setLabel("bottom", "stand time [s]")
+        if self.zero_next:
+            self.zero_next = False
+            self.t_zero = float(t[0])
+            self.plots[-1].setLabel("bottom", "time since reset [s]")
         self.buf_t.extend(t.tolist())
         for j in range(d.shape[1]):
             self.buf[j].extend(d[:, j].tolist())
@@ -558,7 +579,7 @@ class TestTab(QtWidgets.QWidget):
         self.shown_from = None
         for i, curve in self.curves.items():
             if i < d.shape[1]:
-                curve.setData(t, d[:, i])
+                curve.setData(t - self.t_zero, d[:, i])
         for p in self.plots:
             p.enableAutoRange()
         self.frozen_at = time.monotonic()
@@ -574,6 +595,21 @@ class TestTab(QtWidgets.QWidget):
         for p in self.plots:
             p.enableAutoRange()
         self.plot_dirty = True
+
+    def clear_graphs(self):
+        self.buf_t.clear()
+        for b in self.buf:
+            b.clear()
+        for curve in self.curves.values():
+            curve.setData([], [])
+
+    def reset_graphs(self):
+        """Only what is drawn: a recording in progress carries on untouched."""
+        self.go_live()
+        self.clear_graphs()
+        self.zero_next = True
+        for p in self.plots:
+            p.enableAutoRange()           # also undoes a zoom made with the mouse
 
     def choose_voice(self):
         if self.state not in ("SAFE", "NO LINK", "?"):
@@ -608,7 +644,7 @@ class TestTab(QtWidgets.QWidget):
         if self.frozen_at is not None or not self.plot_dirty or not self.buf_t:
             return
         self.plot_dirty = False
-        t = np.fromiter(self.buf_t, float)
+        t = np.fromiter(self.buf_t, float) - self.t_zero
         for i, curve in self.curves.items():
             y = np.fromiter(self.buf[i], float)
             m = min(len(t), len(y))

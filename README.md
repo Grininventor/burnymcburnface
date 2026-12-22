@@ -33,7 +33,8 @@ and Cf for each run.
 - Serves the full-rate run files to the station over the radio after the test.
 
 **Ground station** (`python -m staticfire.station`):
-- Live graphs, stand state, radio link health, igniter continuity, recording status.
+- Live graphs (**↺ Reset graphs** clears them and restarts their time at 0; recordings are
+  not affected), stand state, radio link health, igniter continuity, recording status.
 - Motor info form (name, propellant mass, throat Ø, …) saved inside each run file.
 - Tare, ARM, FIRE (countdown), and ABORT (the big button, or **Esc** at any time).
 - **Live backup:** while the stand is recording, every telemetry packet is written to
