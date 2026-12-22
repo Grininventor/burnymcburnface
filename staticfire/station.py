@@ -764,6 +764,7 @@ class FiringPage(QtWidgets.QWidget):
             self.t_end = time.monotonic()
         if self.state == "FIRING" and prev != "FIRING":
             self.fired_at = time.monotonic()     # even if its event is lost
+            self.altus.ignition()
             if self.t0 is None:
                 self.set_t0()
         elif self.state == "ARMED":
@@ -932,6 +933,7 @@ class FiringPage(QtWidgets.QWidget):
             self.set_t0()
         if e == "ignition":
             self.fired_at = time.monotonic()
+            self.altus.ignition()
         if e == "run_saved":
             self.freeze_on_run(ev.get("name", "run"))
             self.refresh_runs()

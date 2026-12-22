@@ -471,7 +471,17 @@ def test_rocket_telemetry_on_the_launch_page(env, monkeypatch):
     f.launch_tabs.setCurrentIndex(0)
     w.altus.start(sim=True, pace=20)
     assert spin(f.rocket_line.isVisible)
+    # the simulated rocket waits on the pad, also when armed and in the countdown
+    f.do_arm()
+    assert spin(lambda: f.state == "ARMED" and f.cl.arm_key is not None, 4)
+    f.cl.set_hold(True)
+    spin(lambda: False, 1)                      # 20 s of the simulated flight
+    f.cl.fire(5, "free")
+    assert spin(lambda: f.state == "COUNTDOWN", 3)
+    spin(lambda: False, 1)
+    assert w.altus.rockets[9999].state == altus.PAD and w.altus.rockets[9999].boost is None
     # lift-off opens the Flight tab, once; ARM and ABORT stay beside it
+    assert spin(lambda: w.altus.ignited.is_set(), 7)
     assert spin(lambda: f.launch_tabs.currentWidget() is f.flight, 4)
     assert f.b_abort.isVisible() and f.b_arm.isVisible()
     f.launch_tabs.setCurrentIndex(0)

@@ -120,3 +120,21 @@ def test_receiver_is_set_up_found_again_and_never_told_anything_else(tmp_path, m
     finally:
         t.stop()
     assert ports[1].sent.endswith(b"m 0\n")
+
+
+def test_the_simulated_rocket_waits_for_the_ignition(tmp_path):
+    t = A.Telemetry(tmp_path)
+    t.start(sim=True, pace=100)
+    try:
+        assert wait(lambda: 9999 in t.rockets and t.rockets[9999].clock > 60)
+        r = t.rockets[9999]
+        assert r.state == A.PAD and r.boost is None and "arm and fire" in t.status
+        t.ignition()
+        assert wait(lambda: r.state == A.LANDED) and r.max_height == 634
+        assert t.status == "SIMULATED FLIGHT"
+        t.stop()
+        t.start(sim=True, pace=100)                     # the next one waits again
+        assert wait(lambda: 9999 in t.rockets and t.rockets[9999].clock > 20)
+        assert t.rockets[9999].state == A.PAD
+    finally:
+        t.stop()

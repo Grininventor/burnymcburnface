@@ -565,7 +565,8 @@ TeleMetrum, TeleMega and TeleMini altimeters. Set the altimeter's frequency and 
   open, no GPS). It is information only and never blocks or allows ARM.
 - **Flight** tab, opens by itself at lift-off: state, height, speed, acceleration, distance and
   direction from the pad, map with the path, height graph, and the last position for recovery.
-- **Try a simulated flight** there works without a receiver.
+- **Try a simulated flight** there works without a receiver. The rocket waits on the pad and lifts
+  off when the stand fires, so you can rehearse a whole launch with the stand simulator.
 
 Each flight is saved in the station's data folder as `flight_<date>_<time>_<serial>.telem` (the
 received lines, as AltosUI writes them) and `.csv` (the values).

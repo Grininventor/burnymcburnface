@@ -263,6 +263,7 @@ class Telemetry:
         self.connected = self.sim = False
         self.log_error = ""
         self.changed = threading.Event()
+        self.ignited = threading.Event()     # lift-off of the simulated flight
         self.running = False
         self.thread: threading.Thread | None = None
 
@@ -272,6 +273,7 @@ class Telemetry:
             return
         self.stop()
         self.sim, self.running = sim, True
+        self.ignited.clear()
         with self.lock:
             self.rockets = {}
         self.thread = threading.Thread(target=self._simulate if sim else self._listen,
@@ -288,6 +290,10 @@ class Telemetry:
                 x.close()
             self.logs = {}
         self.connected = False
+
+    def ignition(self) -> None:
+        """The stand fired. Only the simulated flight uses it."""
+        self.ignited.set()
 
     def set(self, **kw) -> None:
         self.settings.update(kw)
@@ -360,9 +366,11 @@ class Telemetry:
 
     # ---- without hardware
     def _simulate(self, pace: float) -> None:
-        self.status, self.connected = "SIMULATED FLIGHT", True
+        self.connected = True
         t0 = time.monotonic()
-        for t, line in simulated_flight():
+        for t, line in simulated_flight(ignited=self.ignited.is_set):
+            self.status = "SIMULATED FLIGHT" + (
+                "" if self.ignited.is_set() else ": arm and fire, it lifts off at ignition")
             while self.running and (wait := t0 + t / pace - time.monotonic()) > 0:
                 time.sleep(min(wait, 0.1))
             if not self.running:
@@ -370,16 +378,22 @@ class Telemetry:
             self.feed(line)
 
 
-def simulated_flight(serial: int = 9999, pad: tuple = (28.5721, -80.648), pad_s: float = 8.0):
-    """(seconds, line) of a flight to about 630 m."""
+def simulated_flight(serial: int = 9999, pad: tuple = (28.5721, -80.648), pad_s: float = 8.0,
+                     ignited=None):
+    """(seconds, line) of a flight to about 630 m. Lift-off is after pad_s, or with
+    ignited() once that is true."""
+    lift = math.inf
+    ignited = ignited or (lambda: t > pad_s - dt / 2)
     rnd = random.Random(1)
     dt, t, h, v, state = 0.1, 0.0, 0.0, 0.0, PAD
     east = north = 0.0
     landed = None
     i = 0
     while landed is None or t < landed + 20:
-        burn = pad_s <= t < pad_s + 1.8
-        if t < pad_s or state == LANDED:
+        if lift == math.inf and ignited():
+            lift = t
+        burn = lift <= t < lift + 1.8 - dt / 2      # whole steps, whatever the rounding
+        if t < lift or state == LANDED:
             a = v = 0.0
         elif state in (DROGUE, MAIN):
             target = -22.0 if state == DROGUE else -6.5
