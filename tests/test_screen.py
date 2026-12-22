@@ -18,7 +18,7 @@ CHANS = [{"name": "thrust", "unit": "N"}, {"name": "pressure", "unit": "bar"},
 
 def status(**kw):
     st = {"state": "SAFE", "cont": True, "rec": "", "rec_s": 0, "daq_err": "", "sim": False,
-          "ign": False, "mode": "internal", "vals": [1.0, 2.0, 2.4], "link": True}
+          "ign": False, "mode": "internal", "vals": [1.0, 2.0, 2.4], "link": True, "link_s": 0.2}
     return {**st, **kw}
 
 
@@ -26,11 +26,24 @@ def test_view_never_shows_an_old_or_wrong_state():
     v = screen.view(None, CHANS)
     assert v["title"] == "NO DATA" and v["color"] != screen.OK
     assert screen.view(status(ign=True), CHANS)["title"] == "FIRE LINE ON"
-    assert screen.view(status(state="COUNTDOWN", countdown=7.2), CHANS)["title"] == "T-7"
+    assert screen.view(status(state="COUNTDOWN", countdown=7.2), CHANS)["title"] == "T-8"
     v = screen.view(status(daq_err="T7 unplugged", link=False, cont=False), CHANS)
     assert "T7 unplugged" in v["sub"]
     assert v["title"] == "FAULT" and v["color"] == screen.BAD
-    assert [t[1] for t in v["tiles"]] == ["NO LINK", "ERROR", "OPEN", "off"]
+    assert [t[1] for t in v["tiles"]] == ["LOST 0 s", "OPEN", "ERROR", "off"]
+    assert [x[0] for x in v["values"]] == ["thrust", "pressure"]
+
+
+def test_radio_and_hottest_thermocouple():
+    def radio(**kw):
+        return screen.view(status(**kw), CHANS)["tiles"][0][1:]
+    assert radio() == ("OK", screen.OK)
+    assert radio(link=False, link_s=12.4) == ("LOST 12 s", screen.WARN)
+    assert radio(link=False, link_s=None) == ("NO LINK", screen.WARN)
+    tc = [{"name": f"tc{i}", "unit": "degC"} for i in range(1, 4)]
+    v = screen.view(status(vals=[1, 2, 2.4, 21, 340.4, -9999]), CHANS + tc)
+    assert v["values"][-1] == ("hottest: tc2", "340", "°C")
+    v = screen.view(status(vals=[1, 2, 2.4, -9999, -9999, float("nan")]), CHANS + tc)
     assert [x[0] for x in v["values"]] == ["thrust", "pressure"]
 
 
@@ -55,10 +68,17 @@ def test_stand_feeds_screen_and_survives_without_it(tmp_path):
     try:
         time.sleep(1)
         st = screen.receive(rx)
-        assert st["state"] == "SAFE" and st["link"] is False
+        assert st["state"] == "SAFE" and st["link"] is False and st["link_s"] is None
+        assert st["wx"]["wind_ms"] >= 0 and "temp_c" in st["wx"]
         node.last_hb = time.monotonic()
         time.sleep(0.5)
         assert screen.receive(rx)["link"] is True
+        node.daq_error = "T7 unplugged"
+        node._send_screen()
+        time.sleep(0.05)
+        st = screen.receive(rx)
+        assert st["vals"] == [] and st["cont"] is None      # no old values
+        node.daq_error = ""
         rx.close()                          # screen program gone
         time.sleep(0.7)
         assert th.is_alive() and not node.daq_error
@@ -75,6 +95,9 @@ def test_draws_every_state(tmp_path):
     for st in (None, status(), status(state="ARMED", arm_left=170),
                status(state="COUNTDOWN", countdown=9.8), status(state="FIRING", ign=True),
                status(state="POSTFIRE", rec="run", rec_s=12, vals=[48123.4, 387.2, 2]),
+               status(wx={"wind_ms": 3.4, "wind_deg": 248, "wind_gust_ms": 5.1, "temp_c": 13.9,
+                          "humidity_pct": 60, "pressure_hpa": 1013.2}),
+               status(wx={}), status(wx={"wind_ms": 0.0, "missing": "BME280, wind direction"}),
                status(daq_err="x" * 300)):
         scr.draw(screen.view(st, CHANS), 1, "12:00:00    192.168.1.20    20.0 GB free", False)
         assert scr.img.get_at((5, 5))[:3] == screen.view(st, CHANS)["color"]

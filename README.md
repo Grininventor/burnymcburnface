@@ -558,14 +558,25 @@ If the stand computer fails, plug the T7 into the station laptop. In the station
    sudden power loss.
 
 ### Status screen at the stand (optional)
-Made for an 800×480 HDMI display such as the Newhaven NHD-5.0-HDMI-N-RSXP (5.0–7.0 V on its
-own 5.5 × 2.1 mm plug, centre positive; **not** 12 V). On Raspberry Pi OS **Lite**:
+Made for an 800×480 HDMI display, such as the Elecrow 5" (5 V, about 0.3 A). Raspberry Pi 4 and
+5 have **micro** HDMI sockets: use the one next to the power plug. Touch isn't used, so its USB
+cable is only needed if it powers the display. On Raspberry Pi OS **Lite**:
 ```bash
 bash setup/pi_setup.sh --screen
 ```
-It then starts at every boot and shows the state, station link, sensors, igniter continuity,
-recording, live values, IP address and free disk space. If there is no picture, add
-`video=HDMI-A-1:800x480@60` to the end of the line in `/boot/firmware/cmdline.txt`.
+It then starts at every boot and shows:
+- the state (SAFE, ARMED, FIRING, …), or the countdown while one is running
+- radio link (and for how long it has been lost), igniter continuity, sensors, recording
+- weather: wind speed, direction and gust, temperature, humidity, air pressure
+- thrust, pressure and the hottest thermocouple, IP address and free disk space
+
+If there is no picture, add `video=HDMI-A-1:800x480@60` to the end of the line in
+`/boot/firmware/cmdline.txt`. The `hdmi_…` lines that display makers give for `config.txt` are
+for older systems and do nothing on a Pi 5.
+
+**Power on a Pi 5:** all its USB sockets together give only 0.6 A, unless its supply can deliver
+5 V / 5 A. The T7, the radio and the display can need more than that, so use a 5 V / 5 A supply
+or power the display separately.
 
 It is a separate, low-priority program that only listens to the stand, so it can't disturb
 a test. **It is not a safety indicator:** the arm key makes the stand safe to approach, not

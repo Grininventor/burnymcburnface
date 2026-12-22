@@ -78,6 +78,7 @@ class StandNode:
         self.weather = make_weather(cfg, simulate)
         self.fired: dict | None = None            # weather at the last firing
         self._next_wx = 0.0
+        self._screen_wx: tuple[float, dict | None] = (0.0, None)   # read again at, weather
         self.switch_due: float | None = None      # the switch must be on by then
         self.fire_mode = "free"                   # "hold": letting go of SHIFT aborts
         self.last_hold = 0.0                      # last sign that SHIFT is held
@@ -383,6 +384,14 @@ class StandNode:
         except Exception as e:
             log.error("could not save the weather file: %s", e)
 
+    def _wx(self) -> dict:
+        s = self.weather.snapshot()
+        wx = {k: s[k] for k in ("temp_c", "humidity_pct", "pressure_hpa", "wind_ms",
+                                "wind_deg", "wind_gust_ms", "wind_avg_ms", "wind_avg_deg",
+                                "lat", "lon", "alt_m", "sats", "missing") if k in s}
+        wx["pos"] = s.get("position", "")
+        return wx
+
     def _status_wx(self) -> dict:
         """The status, once a second with the weather: it changes slowly, and the radio
         has better things to do."""
@@ -390,11 +399,7 @@ class StandNode:
         now = time.monotonic()
         if self.weather and now >= self._next_wx:
             self._next_wx = now + 1.0
-            s = self.weather.snapshot()
-            st["wx"] = {k: s[k] for k in ("temp_c", "humidity_pct", "pressure_hpa", "wind_ms",
-                                          "wind_deg", "wind_gust_ms", "wind_avg_ms", "wind_avg_deg",
-                                          "lat", "lon", "alt_m", "sats", "missing") if k in s}
-            st["wx"]["pos"] = s.get("position", "")
+            st["wx"] = self._wx()
             if problem := self.weather.gps_problem():
                 st["wx"]["gps"] = problem
             if self.fired:
@@ -889,7 +894,7 @@ class StandNode:
             st["arm_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.arm_time))
         return st
 
-    SCREEN_S = 0.2
+    SCREEN_S = 0.1
 
     # ------------------------------------------------------------ buzzer
     def _start_buzzer(self) -> None:
@@ -919,8 +924,16 @@ class StandNode:
         computer. Fire and forget: it can never block or stop the stand."""
         try:
             st = self.status()
-            st["link"] = (time.monotonic() - self.last_hb
-                          < self.cfg["safety"]["link_timeout_s"]) and self.last_hb > 0
+            now = time.monotonic()
+            quiet = now - self.last_hb if self.last_hb > 0 else None     # None: never heard
+            st["link"] = quiet is not None and quiet < self.cfg["safety"]["link_timeout_s"]
+            st["link_s"] = None if quiet is None else round(quiet, 1)
+            if self.daq_error:                # never show the last values as if they were live
+                st["vals"], st["cont"] = [], None
+            if self.weather:
+                if now >= self._screen_wx[0]:
+                    self._screen_wx = (now + 1.0, self._wx())
+                st["wx"] = self._screen_wx[1]
             self._screen_sock.sendto(json.dumps(st).encode(), self._screen_addr)
         except Exception as e:
             log.debug("screen: %s", e)
