@@ -75,7 +75,6 @@ class StandNode:
         self.arm_key: int | None = None
         self.arm_time = 0.0
         self.countdown_end = 0.0
-        self.countdown_tared = False
         self.fire_start = 0.0
         self.postfire_end = 0.0
         self.post_burn_s = float(cfg["recording"]["post_burn_s"])   # of the current test
@@ -203,10 +202,6 @@ class StandNode:
                     self._end_wait("no ignition detected (timeout)")
                 elif self.daq_error:
                     self._end_wait("hardware error")
-            if self.state == COUNTDOWN and not self.countdown_tared and \
-                    now >= self.countdown_end - self.cfg["recording"]["pre_ignition_s"]:
-                self.countdown_tared = True
-                self._auto_tare()
             if self.state == COUNTDOWN and now >= self.countdown_end:
                 self.state = FIRING
                 self.fire_start = now
@@ -504,7 +499,6 @@ class StandNode:
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY - disarmed"}
                 self.state = COUNTDOWN
                 self.countdown_end = time.monotonic() + cd
-                self.countdown_tared = False
                 self.emit("countdown", seconds=cd)
                 return {"ok": True, "msg": f"countdown {cd:.0f} s"}
 
@@ -526,8 +520,20 @@ class StandNode:
                 return {"ok": True, "msg": f"recording {name}", "run": name}
 
             if cmd == "rec_stop":
+                if self.state == POSTFIRE:         # the igniter is already off
+                    self.state = SAFE
+                    self.arm_key = None
+                    self.burn = None
+                    self.emit("safe", reason="test complete (stopped)", prev=POSTFIRE)
+                    self._finish_recording()
+                    return {"ok": True, "msg": f"stopped, saved {self.last_run}",
+                            "run": self.last_run}
+                if self.state == WAITING:
+                    self._end_wait("stopped by station")
+                    return {"ok": True, "msg": "recording stopped and saved"}
                 if self.state != SAFE:
-                    return {"ok": False, "msg": "cannot stop recording during a test"}
+                    return {"ok": False, "msg": f"cannot stop the recording while {self.state}"
+                                                ": use ABORT"}
                 name = self.rec.stop()
                 if not name:
                     return {"ok": True, "msg": "was not recording"}

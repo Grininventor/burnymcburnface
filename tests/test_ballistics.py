@@ -232,7 +232,53 @@ def test_update_meta_keeps_data(tmp_path):
 
 # ------------------------------------------------------------------ nozzle erosion
 
-def test_eroded_throat_uses_the_average_diameter(tmp_path):
+def eroding_bates_run(d0=35.0, d1=37.0, a=5.0, n=0.35, rho=1.80, cstar=1450.0, fs=2000.0):
+    """A burn whose throat diameter really grows steadily from d0 to d1 [mm]."""
+    od, idd, ln, grains = 98.0, 40.0, 120.0, 5
+    g = Bates(od, idd, ln, grains)
+    t_burn = 5.0
+    for _ in range(12):                      # the growth rate depends on the burn time
+        x, t, p = 0.0, 0.0, []
+        while x < g.web * 0.9999:
+            d = d0 + (d1 - d0) * min(t / t_burn, 1)
+            at = math.pi * (d / 2000) ** 2
+            pc = (rho * 1000 * a * 1e-3 * cstar * float(g.burn_area(x)) / at / 1e6) \
+                ** (1 / (1 - n))
+            p.append((pc * 1e6, at))
+            x += a * pc ** n * 1e-3 / fs
+            t += 1 / fs
+        t_burn = t
+    p, at = np.array(p).T
+    pre = np.zeros(int(fs))
+    p_g = np.concatenate([pre, p - P_ATM, pre])
+    thrust = np.concatenate([pre, 1.5 * (p - P_ATM) * at, pre])
+    tt = np.arange(p_g.size) / fs
+    return {"t": tt, "eng": np.column_stack([thrust, p_g / 1e5]),
+            "channels": [{"name": "thrust", "unit": "N", "tare": True},
+                         {"name": "pressure", "unit": "bar", "tare": True}],
+            "events": [{"event": "ignition", "t": 0.95}], "path": "eroding.npz",
+            "meta": {"test_type": "bates", "motor": "erosion", "grain_od_mm": od,
+                     "grain_id_mm": idd, "grain_len_mm": ln, "n_grains": grains,
+                     "prop_mass_g": rho * g.v0 * 1e6, "throat_mm": d0, "exit_mm": 70.0}}
+
+
+def test_steady_erosion_is_followed_through_the_burn():
+    run = eroding_bates_run()
+    ignored = analyze_meta(run)
+    res = analyze_meta(run, {"throat_after_mm": 37.0})
+    assert ignored["n"] > 0.45                                 # what erosion does to n
+    assert res["n"] == pytest.approx(0.35, abs=0.01)
+    assert res["a_mm_s_mpa"] == pytest.approx(5.0, rel=0.02)
+    assert res["cf_avg"] == pytest.approx(1.5, rel=0.005)
+    # c* and Cf integrate gauge pressure, so c* reads low by about 1 atm / Pc
+    gauge = 1 - 0.101325 / res["p_avg_abs_mpa"]
+    assert res["c_star_m_s"] == pytest.approx(1450 * gauge, rel=0.01)
+    g = Bates(98.0, 40.0, 120.0, 5)
+    assert res["kn_initial"] == pytest.approx(g.burn_area(0) / (math.pi * 0.0175 ** 2))
+    assert res["kn_final"] == pytest.approx(g.burn_area(g.web) / (math.pi * 0.0185 ** 2))
+
+
+def test_throat_after_burn_changes_what_depends_on_it():
     from staticfire.analysis import input_rows
     from staticfire.burnrate import burn_row
     run, _, _ = synthetic_bates_run()                      # throat 11 mm, exit 22 mm
@@ -240,22 +286,25 @@ def test_eroded_throat_uses_the_average_diameter(tmp_path):
     res = analyze_meta(run, {"throat_after_mm": 12.0})
     k = (11.5 / 11.0) ** 2
     assert res["throat_mm"] == 11.5
-    assert res["c_star_m_s"] == pytest.approx(plain["c_star_m_s"] * k)
-    assert res["cf_avg"] == pytest.approx(plain["cf_avg"] / k)
-    assert res["kn_max"] == pytest.approx(plain["kn_max"] / k)
+    assert res["c_star_m_s"] == pytest.approx(plain["c_star_m_s"] * k, rel=0.03)
+    assert res["cf_avg"] == pytest.approx(plain["cf_avg"] / k, rel=0.03)
+    assert res["kn_initial"] == plain["kn_initial"]
+    assert res["kn_final"] == pytest.approx(plain["kn_final"] / (12 / 11) ** 2)
     assert res["expansion_ratio"] == pytest.approx((22 / 11.5) ** 2)
-    for same in ("total_impulse_ns", "isp_s", "burn_rate_avg_mm_s", "n"):
+    for same in ("total_impulse_ns", "isp_s", "burn_rate_avg_mm_s"):
         assert res[same] == plain[same]
     assert burn_row(res)["throat_mm"] == 11.5 and burn_row(plain)["throat_mm"] == 11.0
     rows = dict(input_rows(res))
     assert rows["Throat diameter before"] == "11.00 mm"
     assert rows["Throat diameter after"] == "12.00 mm"
-    assert rows["Throat used (average)"] == "11.500 mm"
+    assert rows["Throat diameter (average)"] == "11.500 mm"
     assert rows["Throat area change"] == "+19.0 %"
     assert dict(input_rows(plain))["Throat diameter"] == "11.00 mm"
     # 0 = not measured; measuring the same size changes nothing
     assert analyze_meta(run, {"throat_after_mm": 0})["c_star_m_s"] == plain["c_star_m_s"]
-    assert analyze_meta(run, {"throat_after_mm": 11.0})["c_star_m_s"] == plain["c_star_m_s"]
+    same = analyze_meta(run, {"throat_after_mm": 11.0})
+    for k in ("c_star_m_s", "cf_avg", "n", "a_mm_s_mpa", "kn_max"):
+        assert same[k] == pytest.approx(plain[k]), k
     # without the first diameter there is nothing to average
     assert "c_star_m_s" not in analyze_meta(run, {"throat_mm": 0, "throat_after_mm": 12.0})
 

@@ -55,11 +55,19 @@ TEST_TYPES = {"static": "Static fire", "bates": "Characterisation burn (BATES)"}
 
 
 def mean_throat_mm(before: float | None, after: float | None) -> float | None:
-    """The throat used for the results: the average of the diameters measured before and
-    after the burn (erosion), or the one before if it wasn't measured again."""
+    """The average of the throat diameters measured before and after the burn, or the one
+    before if it wasn't measured again."""
     if not before:
         return None
     return (before + after) / 2 if after else before
+
+
+def throat_area_m2(t: np.ndarray, before_mm: float, after_mm: float | None) -> np.ndarray:
+    """Throat area during a burn that lasts from t[0] to t[-1]. If the nozzle eroded, its
+    diameter is taken to grow steadily from the first measurement to the second."""
+    s = (t - t[0]) / (t[-1] - t[0]) if t[-1] > t[0] else np.zeros_like(t)
+    d = before_mm + ((after_mm or before_mm) - before_mm) * s
+    return math.pi * (d / 1000 / 2) ** 2
 
 
 def grain_from_meta(meta: dict) -> dict | None:
@@ -255,13 +263,13 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         res["avg_pressure"] = float(_trapz(Pb, tb) / t_burn) if t_burn else 0.0
         res["pressure_integral"] = _trapz(Pb, tb)
         if to_pa and throat_mm:
-            at = math.pi * (throat_mm / 1000 / 2) ** 2
-            p_int_pa = _trapz(np.clip(Pb, 0, None), tb) * to_pa
+            at = throat_area_m2(tb, throat_before_mm, throat_after_mm)
+            p_at = _trapz(np.clip(Pb, 0, None) * to_pa * at, tb)        # integral of Pc At
             res["throat_mm"] = throat_mm
-            res["throat_area_mm2"] = at * 1e6
-            res["cf_avg"] = impulse / (p_int_pa * at) if p_int_pa > 0 else None
+            res["throat_area_mm2"] = _trapz(at, tb) / t_burn * 1e6 if t_burn else None
+            res["cf_avg"] = impulse / p_at if p_at > 0 else None
             if prop_mass_kg:
-                res["c_star_m_s"] = p_int_pa * at / prop_mass_kg
+                res["c_star_m_s"] = p_at / prop_mass_kg
             res["peak_pressure_mpa"] = float(P.max()) * to_pa / 1e6
     # ---- nozzle
     if exit_mm and throat_mm:
@@ -282,18 +290,18 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         res["grain_volume_cm3"] = g.v0 * 1e6
         if prop_mass_kg:
             res["density_g_cm3"] = prop_mass_kg * 1000 / (g.v0 * 1e6)
-        if throat_mm:
-            at = math.pi * (throat_mm / 1000 / 2) ** 2
-            xs = np.linspace(0, g.web, 400)
-            kn = g.burn_area(xs) / at
-            res["kn_initial"], res["kn_max"], res["kn_final"] = \
-                float(kn[0]), float(kn.max()), float(kn[-1])
-            res["_kn_x"], res["_kn"] = xs, kn
+        xs = np.linspace(0, g.web, 400)
+        progress = xs / g.web                 # time (0..1) at which each web x is reached
         if pi is not None and to_pa:
             P_all = res["_P"]
             j0, j1, _ = _burn_window(P_all, fs, threshold_pct)
-            br = burn_rate_analysis(t[j0:j1 + 1], P_all[j0:j1 + 1] * to_pa, g,
-                                    gauge=pressure_gauge)
+            tp = t[j0:j1 + 1]
+            br = burn_rate_analysis(
+                tp, P_all[j0:j1 + 1] * to_pa, g, gauge=pressure_gauge,
+                throat_area=throat_area_m2(tp, throat_before_mm, throat_after_mm)
+                if throat_before_mm and throat_after_mm else None)
+            if "_x" in br and tp[-1] > tp[0]:
+                progress = np.interp(xs, br["_x"], (tp - tp[0]) / (tp[-1] - tp[0]))
             res["pressure_burn_time_s"] = br["burn_time_s"]
             res["p_avg_abs_mpa"] = br["p_avg_abs_mpa"]
             res["burn_rate_avg_mm_s"] = br["r_avg_mm_s"]
@@ -303,6 +311,12 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
             res["_br"] = {k: v for k, v in br.items() if k.startswith("_")}
         else:                            # no pressure: web / thrust burn time only
             res["burn_rate_avg_mm_s"] = g.web * 1000 / t_burn if t_burn else None
+        if throat_mm:
+            progress[0], progress[-1] = 0.0, 1.0
+            kn = g.burn_area(xs) / throat_area_m2(progress, throat_before_mm, throat_after_mm)
+            res["kn_initial"], res["kn_max"], res["kn_final"] = \
+                float(kn[0]), float(kn.max()), float(kn[-1])
+            res["_kn_x"], res["_kn"] = xs, kn
 
     # arrays for plotting
     res["_t"] = t
@@ -347,7 +361,7 @@ def input_rows(res: dict) -> list[tuple[str, str]]:
     rows += [("Propellant mass", g("prop_mass_g", "{:.2f}", "g")),
              *([("Throat diameter before", g("throat_mm", "{:.2f}", "mm")),
                 ("Throat diameter after", g("throat_after_mm", "{:.2f}", "mm")),
-                ("Throat used (average)", _fmt(res, "throat_mm", "{:.3f}", "mm")),
+                ("Throat diameter (average)", _fmt(res, "throat_mm", "{:.3f}", "mm")),
                 ("Throat area change", _fmt(res, "throat_area_change_pct", "{:+.1f}", "%"))]
                if "throat_after_mm" in res else
                [("Throat diameter", g("throat_mm", "{:.2f}", "mm"))]),
@@ -573,7 +587,7 @@ def main(argv=None) -> None:
     ap.add_argument("--prop-g", type=float, help="propellant mass in grams")
     ap.add_argument("--throat-mm", type=float, help="nozzle throat diameter in mm")
     ap.add_argument("--throat-after-mm", type=float,
-                    help="throat diameter measured after the burn; the average is used")
+                    help="throat diameter measured after the burn (erosion)")
     ap.add_argument("--exit-mm", type=float, help="nozzle exit diameter in mm")
     ap.add_argument("--bates", nargs=4, type=float, metavar=("OD", "ID", "LEN", "N"),
                     help="characterisation burn: BATES grain OD, core ID, length [mm], count")

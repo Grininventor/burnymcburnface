@@ -69,8 +69,8 @@ Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE
   The station's ARM button also stays disabled until "range is clear" is ticked, and
   that box unticks itself after every test. Arming starts recording, so you get a
   pre-fire baseline.
-- **Automatic tare:** the stand tares just before every recording starts, and again
-  `pre_ignition_s` before ignition. The Tare button is still there for checking the sensors.
+- **Automatic tare:** the stand tares once, just before every recording starts (for a
+  test: when you arm). The Tare button is still there for checking the sensors.
   If a zero is over 10 % of a sensor's range, the station's log says **CHECK**: a tare would
   hide a wiring fault or a load. Only the live values are tared; the file keeps raw volts.
 - **The saved file starts 2 s before ignition** (`pre_ignition_s`), or 5 s before the thrust
@@ -524,11 +524,12 @@ The stand watches the thrust after ignition. Thrust only counts as the burn once
 there has been `min_burn_s` (0.5 s) of it, so the igniter's own kick in a slow
 ignition (a spike, then nothing until the motor comes up to pressure) is ignored and
 the stand keeps waiting for the motor. Once thrust has stayed below
-`burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), it announces burnout,
+`burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), that is burnout: the stand
 keeps recording for the time set in **Record after burnout** (5 s by default,
 `post_burn_s`; set 60 s or more to see the casing temperature peak with thermocouples),
-then saves. If the motor chokes and starts burning again in that time, the voice says "Burn resumed", the end is cancelled, and
-the stand waits for the next burnout. `post_fire_s` (30 s after ignition)
+then saves. If the motor chokes and starts burning again in that time, the end is cancelled,
+and the stand waits for the next burnout. To stop earlier, press **■ STOP RECORDING** any
+time after the igniter pulse; it asks first if burnout wasn't detected yet. `post_fire_s` (30 s after ignition)
 ends a misfire or a hang-fire recording; it doesn't cut the time after burnout short. It is
 the only rule when
 there is no thrust channel or `end_on_burnout = false`. All of these are under
@@ -571,10 +572,12 @@ burns at different Kn (other throat diameters) for a reliable law.
 - **Markdown**: a folder with the `.md` and PNG figures.
 
 **Nozzle erosion:** measure the throat again after the burn and enter **Throat after burn**
-in the Analysis tab, then **Analyse** and **Save the test data into the run file**. c*, Cf,
-Kn and the expansion ratio then use the average of the two diameters. Thrust, impulse and
-Isp don't depend on it. The burn rate law still assumes the same throat all through the
-burn, so with strong erosion its n is less reliable.
+in the Analysis tab, then **Analyse** and **Save the test data into the run file**. The
+throat is then taken to grow steadily from the first diameter to the second during the
+burn. c*, Cf, Kn, a and n follow it through the burn; the expansion ratio uses the average
+diameter. Thrust, impulse and Isp don't depend on it. This matters most for n: ignoring a
+35 → 37 mm throat turned a true n of 0.35 into 0.5–0.7 in simulated burns. Real erosion
+isn't perfectly steady, so n is still less certain than with a throat that doesn't erode.
 
 ### Combining burns into one burn rate law
 

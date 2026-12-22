@@ -37,3 +37,7 @@ def test_joining_late_skips_past_numbers():
 def test_every_spoken_key_has_a_phrase():
     for k in [str(n) for n in range(1, 31)] + ["armed", "ignition", "abort", "complete"]:
         assert k in PHRASES
+
+
+def test_nothing_is_said_while_the_motor_may_be_burning():
+    assert "burnout" not in PHRASES and "resumed" not in PHRASES

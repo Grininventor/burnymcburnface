@@ -56,7 +56,7 @@ DEFAULTS: dict = {
         "burnout_hold_s": 1.0,    # ... for this long
         "post_burn_s": 5.0,       # then record this much more; the station can change it
         "max_record_s": 600,
-        "auto_tare": True,        # tare just before recording and just before ignition
+        "auto_tare": True,        # tare just before recording starts
         "pre_ignition_s": 2.0,    # saved file starts this long before ignition (0 = at arming)
         "until_stop": False,      # external mode: record until STOP (direct mode sets this)
     },

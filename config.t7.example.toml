@@ -212,7 +212,7 @@ burnout_hold_s = 1.0
 post_burn_s    = 5.0          # keep recording after burnout. This is the default: the
                               # station can change it for each test (0 to 300 s)
 max_record_s = 600
-auto_tare      = true         # tare just before recording, and again just before ignition
+auto_tare      = true         # tare once, just before the recording starts
 pre_ignition_s = 2.0          # the saved file starts this long before ignition
                               # (0 = keep everything from arming)
 

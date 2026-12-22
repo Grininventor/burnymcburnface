@@ -337,6 +337,7 @@ class TestTab(QtWidgets.QWidget):
         self.rec_t: list = []
         self.rec_d: list = []
         self.shown_from: float | None = None
+        self.burnt = False
         self.frozen_at: float | None = None
 
         self.timer = QtCore.QTimer(self, interval=150, timeout=self.refresh)       # labels
@@ -373,11 +374,20 @@ class TestTab(QtWidgets.QWidget):
             return
         self.run_cmd("set_sensors", lambda: self.cl.command("set_sensors", sensors={ch: name}))
 
+    def stop_recording(self):
+        """Stop a manual recording, or a test after ignition."""
+        if self.state == "POSTFIRE" and not self.burnt and QtWidgets.QMessageBox.question(
+                self, "Stop recording", "Burnout has not been detected: the motor may still "
+                "be burning, or about to light.\n\nStop recording anyway? This does not make "
+                "the motor safe.") != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        self.run_cmd("rec_stop", lambda: self.cl.command("rec_stop"))
+
     def toggle_rec(self):
         # act on what the button said when it was clicked, not on a status
         # update that may have arrived a moment later
         if "STOP" in self.b_rec.text():
-            self.run_cmd("rec_stop", lambda: self.cl.command("rec_stop"))
+            self.stop_recording()
         else:
             meta = self.meta()
             self.start_collecting()
@@ -387,7 +397,10 @@ class TestTab(QtWidgets.QWidget):
         # in external mode the START TEST button is also the STOP button;
         # act on what it showed when clicked
         if self.mode == "external" and "STOP" in self.b_arm.text():
-            self.do_abort()
+            if self.state == "POSTFIRE":
+                self.stop_recording()
+            else:
+                self.do_abort()
         else:
             self.do_arm()
 
@@ -579,6 +592,11 @@ class TestTab(QtWidgets.QWidget):
         if e == "auto_tare" and ev.get("check"):
             self.say(f"CHECK {', '.join(ev['check'])}: the zero is over 10 % of the "
                      "sensor's range. Something loaded, or a wiring fault?")
+        # (no voice for these: it would cover the sound of the motor)
+        if e == "burnout":
+            self.burnt = True
+        elif e in ("armed", "waiting", "burn_resumed", "ignition", "thrust_detected"):
+            self.burnt = False
         v = self.voice
         if e == "armed":
             v.speak("armed")
@@ -596,10 +614,6 @@ class TestTab(QtWidgets.QWidget):
             v.speak("waiting")
         elif e == "abort":
             v.speak("abort")
-        elif e == "burnout":
-            v.speak("burnout")
-        elif e == "burn_resumed":
-            v.speak("resumed")
         elif e == "safe":
             prev, reason = ev.get("prev"), ev.get("reason", "")
             if reason.startswith("test complete"):
@@ -680,7 +694,7 @@ class TestTab(QtWidgets.QWidget):
             self.start_collecting()
         safe = link and state == "SAFE"
         # ---- record toggle (normal mode)
-        if rec and state == "SAFE":
+        if rec and state in ("SAFE", "POSTFIRE"):
             set_text(self.b_rec, f"■ STOP RECORDING    {rec_s:.0f} s")
             style_button(self.b_rec, "#e74c3c")
         elif rec:
@@ -689,7 +703,7 @@ class TestTab(QtWidgets.QWidget):
         else:
             set_text(self.b_rec, "● START RECORDING")
             style_button(self.b_rec, "#34495e")
-        self.b_rec.setEnabled(safe)
+        self.b_rec.setEnabled(safe or (link and bool(rec) and state == "POSTFIRE"))
 
         # ---- ARM, or START TEST / STOP RECORDING toggle (external mode)
         if mode == "external":
@@ -698,9 +712,9 @@ class TestTab(QtWidgets.QWidget):
                 style_button(self.b_arm, "#e74c3c")
                 self.b_arm.setEnabled(link)
             elif state == "POSTFIRE":
-                set_text(self.b_arm, f"● RECORDING AFTER IGNITION    {rec_s:.0f} s")
-                style_button(self.b_arm, "#e74c3c", disabled_color="#c0392b")
-                self.b_arm.setEnabled(False)
+                set_text(self.b_arm, f"■ STOP RECORDING    {rec_s:.0f} s   (ignition seen)")
+                style_button(self.b_arm, "#e74c3c")
+                self.b_arm.setEnabled(link)
             else:
                 set_text(self.b_arm, "▶ START TEST\n(record + wait for ignition)")
                 style_button(self.b_arm, "#d68910")

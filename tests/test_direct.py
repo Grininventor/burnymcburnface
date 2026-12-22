@@ -114,13 +114,12 @@ def test_auto_tare_and_file_starts_before_ignition(tmp_path):
     try:
         key = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {"motor": "x"}})["key"]
         assert names(ev)[:2] == ["auto_tare", "armed"]
+        tare = node.tare.copy()
         assert node.tare[0] == pytest.approx(2.0, abs=0.5)          # simulated 2 N preload
         time.sleep(2)                                               # waiting while armed
-        node.tare[0] = 99.0                                         # drift since arming
         node.handle_cmd({"id": 2, "cmd": "fire", "key": key})
         assert wait_for(lambda: "ignition" in names(ev), 6)
-        assert names(ev).count("auto_tare") == 2
-        assert node.tare[0] == pytest.approx(2.0, abs=0.5)
+        assert names(ev).count("auto_tare") == 1 and (node.tare == tare).all()    # once
         assert wait_for(lambda: "run_saved" in names(ev), 12)
     finally:
         node.running = False
@@ -210,6 +209,37 @@ def test_time_after_burnout_is_set_per_test(tmp_path, ask, want):
         t = {e["event"]: e["t"] for e in ev if "t" in e}
         assert t["safe"] - t["burnout"] == pytest.approx(want, abs=0.25)
         assert next(e for e in ev if e["event"] == "safe")["reason"] == "test complete"
+    finally:
+        node.running = False
+        th.join(5)
+
+
+@pytest.mark.parametrize("mode", ["internal", "external"])
+def test_stop_after_ignition(tmp_path, mode):
+    cfg, node, th, ev = start_node(tmp_path, mode=mode)
+    cfg["safety"]["countdown_s"] = 1
+
+    def stop(cid):
+        return node.handle_cmd({"id": cid, "cmd": "rec_stop"})
+    try:
+        ack = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {}, "post_burn_s": 60})
+        if mode == "internal":
+            assert not stop(2)["ok"] and node.state == "ARMED"          # ABORT is for that
+            node.handle_cmd({"id": 3, "cmd": "fire", "key": ack["key"]})
+            assert not stop(4)["ok"] and node.state == "COUNTDOWN"
+            assert wait_for(lambda: node.state == "FIRING", 3)
+            assert not stop(5)["ok"] and node.state == "FIRING"
+        assert wait_for(lambda: "burnout" in names(ev), 12)
+        r = stop(6)
+        assert r["ok"] and node.state == "SAFE" and not node.rec.active
+        assert node.igniter.state is False
+        assert "run_saved" in names(ev) and r["run"] == node.last_run
+        safe = next(e for e in ev if e["event"] == "safe")
+        assert safe["reason"] == "test complete (stopped)"
+        res = analyze(load_run(str(tmp_path / node.last_run)))
+        assert 200 < res["total_impulse_ns"] < 330
+        time.sleep(0.5)
+        assert names(ev).count("run_saved") == 1
     finally:
         node.running = False
         th.join(5)

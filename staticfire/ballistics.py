@@ -90,7 +90,7 @@ class Bates:
 
 def burn_rate_analysis(t: np.ndarray, p_gauge_pa: np.ndarray, grain: Bates,
                        gauge: bool = True, fit_range=(0.10, 0.90),
-                       smooth_s: float = 0.05) -> dict:
+                       smooth_s: float = 0.05, throat_area=None) -> dict:
     """Burn rate from one BATES burn, two ways.
 
     1. Average point: r = web / burn time, at the average chamber pressure.
@@ -99,13 +99,16 @@ def burn_rate_analysis(t: np.ndarray, p_gauge_pa: np.ndarray, grain: Bates,
        volume, then the web regression x(t) through the BATES geometry, then
        r(t) = dx/dt against P(t), fitted to r = a P^n over the middle of the
        burn (fit_range of the burnt fraction, avoiding ignition and tail-off).
-    t, p over the burn window only.
+    t, p over the burn window only. throat_area: the throat area at each t (any unit)
+    if the nozzle eroded; a constant throat drops out of the method.
     """
     p_abs = p_gauge_pa + (P_ATM if gauge else 0.0)
     # mass flow = Pc At / c* with Pc ABSOLUTE (choked throat). Inside the burn
     # window (above a few % of peak) the throat is choked; integrating gauge
     # pressure instead biases n by ~+0.08 at 2 MPa.
     pg = np.clip(p_abs, 0, None)
+    if throat_area is not None:
+        pg = pg * throat_area
     cum = np.concatenate([[0.0], np.cumsum(0.5 * (pg[1:] + pg[:-1]) * np.diff(t))])
     out: dict = {}
     t_burn = float(t[-1] - t[0])

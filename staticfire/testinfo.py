@@ -55,7 +55,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.throat_after = spin(0, 500, 0.01, " mm", 0)
         self.throat_after.setSpecialValueText("not measured")      # shown for 0
         self.throat_after.setToolTip("Measure the nozzle again after the burn. If it eroded, "
-                                     "the results use the average diameter")
+                                     "the results assume it grew steadily during the burn")
         self.throat_lbl = QtWidgets.QLabel()
         self.throat_lbl.setStyleSheet("font-weight:bold")
         self.exit = spin(0, 1000, 0.01, " mm", 0)
@@ -74,7 +74,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
                 ("Propellant mass", self.mass_row), ("Liner mass", self.liner),
                 ("Net propellant", self.net_lbl),
                 ("Throat diameter", self.throat),
-                ("Throat after burn", self.throat_after), ("Throat used", self.throat_lbl),
+                ("Throat after burn", self.throat_after), ("Throat average", self.throat_lbl),
                 ("Exit diameter", self.exit),
                 ("Notes", self.notes)]
         for k, w in rows:
@@ -147,7 +147,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.form.setRowVisible(self.throat_lbl, show and bool(before and after))
         if before and after:
             area = 100 * ((after / before) ** 2 - 1)
-            self.throat_lbl.setText(f"{mean_throat_mm(before, after):.3f} mm average\n"
+            self.throat_lbl.setText(f"{mean_throat_mm(before, after):.3f} mm\n"
                                     f"(area {area:+.1f} %"
                                     + (", check!)" if abs(area) > 50 else ")"))
         self.net_lbl.setText(f"{self.prop_mass_g():.2f} g")
