@@ -353,7 +353,8 @@ class FiringPage(QtWidgets.QWidget):
         tiles.setSpacing(8)
         bl.addLayout(tiles)
         self.tiles = [SensorTile(c) for c in self.chans]
-        for k, tile in enumerate(self.tiles):
+        # unplotted ones last: they are hidden when another system fires
+        for k, tile in enumerate(sorted(self.tiles, key=lambda x: not x.chan.get("plot", True))):
             tiles.addWidget(tile, k // 7, k % 7)
         grid.addWidget(box, 2, 0, 1, 2)
         self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
