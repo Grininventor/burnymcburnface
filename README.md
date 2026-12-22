@@ -228,8 +228,12 @@ doesn't depend on the radio:
 | State | Sound |
 |---|---|
 | ARMED | short beep every 2 s |
-| Countdown | one long beep per second, then rapid beeps for the last 3 s |
-| Igniter on | continuous tone |
+| Countdown | one beep on every second; the last three (3, 2, 1) are long |
+| Igniter on | continuous tone, starting at T-0 |
+
+The countdown beeps start exactly 1 s apart, so you can line up video with the data: the
+start of the continuous tone is the `ignition` event. Sound takes about 0.3 s per 100 m, so
+put the camera (or its microphone) near the buzzer, or allow for the distance.
 
 `sounds = "armed"` or `"countdown"` keeps only one of them.
 

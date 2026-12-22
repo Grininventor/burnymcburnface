@@ -3,8 +3,10 @@
     python -m staticfire.buzzer --config config.toml      # play all the sounds once
 
   ARMED              short beep every 2 s
-  COUNTDOWN          one long beep per second, then rapid beeps for the last 3 s
-  FIRING             continuous tone while the igniter is on
+  COUNTDOWN          one beep on every second, longer for the last 3
+  FIRING             continuous tone while the igniter is on; it starts at T-0
+
+The countdown beeps start exactly 1 s apart, so video can be lined up with the data.
 
 The stand's own state drives it, in its own thread: no radio is involved, and a
 buzzer that fails can't delay or stop the firing logic. Silence does NOT mean safe.
@@ -21,26 +23,25 @@ from .hardware import make_buzzer
 
 log = logging.getLogger("buzzer")
 
-RAPID_S = 3.0
+SHORT_S, LONG_S = 0.15, 0.6
+LAST_S = 3.0        # long beeps from here on
 
 
 def wants_sound(state: str, remaining: float, now: float, sounds: str) -> bool:
     """Whether the buzzer is on right now. remaining = seconds to ignition."""
     if state == "ARMED":
-        return sounds != "countdown" and now % 2.0 < 0.15
+        return sounds != "countdown" and now % 2.0 < SHORT_S
     if sounds == "armed":
         return False
     if state == "COUNTDOWN":
-        if remaining <= RAPID_S:
-            return -remaining % 0.2 < 0.1
-        return -remaining % 1.0 < 0.5
+        return -remaining % 1.0 < (LONG_S if remaining <= LAST_S else SHORT_S)
     return state == "FIRING"
 
 
 class BuzzerDriver:
     """get_state() -> (state, seconds to ignition). out: a digital output, see hardware."""
 
-    PERIOD_S = 0.02
+    PERIOD_S = 0.01
 
     def __init__(self, out, sounds: str, get_state, on_error=lambda msg: None):
         self.out, self.sounds = out, sounds
