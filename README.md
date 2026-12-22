@@ -316,15 +316,33 @@ Install LabJack's **LJM driver** first:
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-station.txt -r requirements-stand-t7.txt
 .venv/bin/python -m staticfire.t7check      # finds the T7, shows readings, tests streaming
-.venv/bin/python -m staticfire.bench        # live graphs, recording and analysis
+.venv/bin/python -m staticfire.station --direct     # live graphs, recording and analysis
 ```
 - `t7check` only reads. `--watch` keeps showing live values; `--connection WIFI --device <IP>`
   uses the T7-Pro's Wi-Fi.
-- `bench` runs the stand and the station together with no radio. It uses external-ignition
-  mode whatever the config says, so it **cannot fire an igniter**. **START TEST** records.
+- See "Backup" below for `--direct`.
 - Both use `config.toml` if it is a T7 config, otherwise `config.t7.example.toml`.
 - Inputs with nothing connected float and show random voltages. To check a channel, link
   AINn and AIN(n+1) to GND (reads 0 V).
+
+### Backup: T7 straight to the station laptop, separate ignition
+If the stand computer fails, plug the T7 into the station laptop. In the station, choose
+**File → Record from a T7 on this computer** (also offered if the radio can't be opened), or
+run `python -m staticfire.station --direct`.
+
+- It **only records**. Your separate ignition system fires the motor, and this program can't
+  stop it. No digital output is opened, whatever the config says.
+- **START TEST** records until you press **STOP**, 30 minutes at most, so a knock on the
+  stand can't end the recording early. The analysis then finds the burn.
+- **Distance:** a USB cable is limited to about 5 m, so never sit at the laptop with USB
+  during a firing. Either start it and walk away, or use the T7's **Ethernet** port (up to
+  100 m of cable) and operate it from the safe distance. For Ethernet, set
+  `connection = "ETHERNET"` and `device = "<the T7's IP address>"` in the config, or add
+  `--connection ETHERNET --device <IP>`.
+- The program keeps the laptop awake, but **closing the lid still puts it to sleep**.
+- If the T7 is unplugged, what was recorded is saved. Restart the program to reconnect.
+- The packaged app uses its own `~/Documents/StaticFire/config.t7.toml` if `config.toml`
+  isn't for a T7. Enter the same calibrations there. **Try this mode before test day.**
 
 ### Stand: Raspberry Pi + LabJack T7
 1. Raspberry Pi OS Bookworm or later (Python 3.11+). LabJack has drivers for every Pi, but
@@ -393,7 +411,7 @@ Two apps can be built for macOS, so you can test without a terminal:
 
 Build them (about a minute; the results land in `dist/`):
 ```bash
-.venv/bin/pip install -r requirements-station.txt pyinstaller
+.venv/bin/pip install -r requirements-station.txt -r requirements-stand-t7.txt pyinstaller
 packaging/build_mac.sh
 ```
 
@@ -539,6 +557,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/direct.py` | T7 on the station computer: record only, no radio |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
 | `staticfire/runfile.py` | crash-safe recorder, `.npz` run format, CSV import/export |

@@ -270,12 +270,12 @@ def test_t7_missing_driver_and_missing_device(fake_ljm, tmp_path):
         T7Device(t7_cfg(tmp_path))
 
 
-def test_bench_mode_records_t7_and_cannot_fire(fake_ljm, tmp_path):
+def test_direct_mode_records_t7_and_cannot_fire(fake_ljm, tmp_path):
     """Stand + station client on one computer, over the local loopback."""
-    from staticfire.bench import bench_config
+    from staticfire.direct import direct_config
     from staticfire.stand import StandNode
     from staticfire.station_client import StationClient
-    cfg = bench_config(str(ROOT / "config.t7.example.toml"))      # an internal-mode config
+    cfg = direct_config(str(ROOT / "config.t7.example.toml"))      # an internal-mode config
     cfg["recording"]["data_dir"] = str(tmp_path / "stand")
     cfg["station"]["data_dir"] = str(tmp_path / "station")
     node = StandNode(cfg)

@@ -47,6 +47,7 @@ DEFAULTS: dict = {
         "burnout_hold_s": 1.0,    # ... for this long
         "post_burn_s": 10.0,      # then record this much more (catches a relight)
         "max_record_s": 600,
+        "until_stop": False,      # external mode: record until STOP (direct mode sets this)
     },
     "telemetry": {
         "rate_hz": 50,

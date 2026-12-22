@@ -1092,8 +1092,28 @@ class MainWindow(QtWidgets.QMainWindow):
             m.addAction("Open config file", lambda: open_path(cfg_path))
             m.addAction("Show config folder", lambda: open_path(Path(cfg_path).parent))
         m.addAction("Show data folder", lambda: open_path(cfg["station"]["data_dir"]))
+        m.addSeparator()
+        direct = cfg.get("_direct", False)
+        if direct:
+            m.addAction("Back to the radio link", lambda: self.switch_mode(False))
+        else:
+            m.addAction("Record from a T7 on this computer…", lambda: self.switch_mode(True))
+        self.cfg_path = cfg.get("_user_config", cfg_path)
+        note = "T7 on this computer, no radio.   " if direct else ""
         if cfg_path:
-            self.statusBar().showMessage(f"Config: {cfg_path}   (restart after editing)")
+            self.statusBar().showMessage(f"{note}Config: {cfg_path}   (restart after editing)")
+
+    def switch_mode(self, direct: bool) -> None:
+        """Restart the program in direct mode (T7 on this computer) or radio mode."""
+        if direct and QtWidgets.QMessageBox.question(
+                self, "T7 on this computer",
+                "Connect the T7 to this computer by USB or network cable first.\n\n"
+                "This mode only records. Your separate ignition system fires the motor, "
+                "and this program cannot stop it.\n\nThe station will restart.") != \
+                QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        if self.close():
+            restart(direct, self.cfg_path)
 
     def closeEvent(self, ev):
         st = self.cl.status.get("state")
@@ -1111,20 +1131,46 @@ class MainWindow(QtWidgets.QMainWindow):
         ev.accept()
 
 
+def restart(direct: bool, config: str) -> None:
+    args = [] if getattr(sys, "frozen", False) else ["-m", "staticfire.station"]
+    args += (["--direct"] if direct else []) + (["--config", config] if config else [])
+    QtCore.QProcess.startDetached(sys.executable, args, str(Path.cwd()))
+
+
 def main(argv=None, default_config: str | None = None) -> None:
     ap = argparse.ArgumentParser(description="Static fire ground station")
     ap.add_argument("--config", default=default_config or "config.toml")
     ap.add_argument("--analyse", help="open a run file straight into the Analysis tab")
+    ap.add_argument("--direct", action="store_true",
+                    help="T7 connected to this computer: record only, no radio, no firing")
+    ap.add_argument("--connection", choices=["ANY", "USB", "ETHERNET", "WIFI"],
+                    help="with --direct: how the T7 is connected")
+    ap.add_argument("--device", help="with --direct: T7 serial number or IP address")
+    ap.add_argument("--sim", action="store_true", help="with --direct: simulate the T7")
     a, _ = ap.parse_known_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = QtWidgets.QApplication(sys.argv)
+    if a.direct:
+        from . import direct
+        sys.exit(direct.run(app, a.config, a.sim, a.connection, a.device))
     try:
         cfg = load_config(a.config)
     except Exception as e:
         QtWidgets.QMessageBox.critical(None, "Config", f"{a.config}:\n{e}")
         sys.exit(1)
-    client = StationClient(cfg)
+    try:
+        client = StationClient(cfg)
+    except Exception as e:                  # e.g. the radio isn't plugged in
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "Radio",
+                                    f"Cannot open the radio link:\n{e}")
+        box.addButton(QtWidgets.QMessageBox.StandardButton.Close)
+        b = box.addButton("Record from a T7 on this computer",
+                          QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        box.exec()
+        if box.clickedButton() is b:
+            restart(True, a.config)
+        sys.exit(1)
     client.start()
     w = MainWindow(cfg, client)
     if a.analyse:

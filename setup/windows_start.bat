@@ -6,5 +6,5 @@ if not exist .venv\Scripts\python.exe (
   pause
   exit /b 1
 )
-.venv\Scripts\python.exe -m staticfire.bench %*
+.venv\Scripts\python.exe -m staticfire.station --direct %*
 if errorlevel 1 pause

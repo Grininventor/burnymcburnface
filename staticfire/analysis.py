@@ -131,13 +131,19 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
     events = run.get("events", [])
     fs = 1.0 / np.median(np.diff(t))
 
-    ign = next((e["t"] for e in events if e.get("event") == "ignition"), None)
-    # external ignition mode without a sense line: only the thrust trigger is known
-    thr_det = next((e["t"] for e in events if e.get("event") == "thrust_detected"), None)
-
     fi = find_channel(run, thrust_channel, "N")
     if fi is None:
         fi = 0
+    t_peak = float(t[np.argmax(eng[:, fi])])
+
+    def trigger(name):
+        """Time of the last such event before the peak. Direct mode records until STOP,
+        so there can be several: a knock on the stand before the real ignition."""
+        ts = [e["t"] for e in events if e.get("event") == name and e.get("t") is not None]
+        return max((x for x in ts if x <= t_peak), default=ts[0] if ts else None)
+    ign = trigger("ignition")
+    # external ignition mode without a sense line: only the thrust trigger is known
+    thr_det = trigger("thrust_detected")
     pi = find_channel(run, pressure_channel)
 
     # ---- zero against the pre-fire baseline
@@ -174,6 +180,11 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
 
     # action time per NAR: 10 % of peak
     a10 = F >= 0.10 * f_peak
+    trig = [e["t"] for e in events if e.get("event") in ("ignition", "thrust_detected")
+            and e.get("t") is not None]
+    if len(trig) > 1:                      # leave out knocks before and after the burn
+        a10 &= (t >= max([x for x in trig if x <= t_peak], default=t[0]) - 0.1)
+        a10 &= (t < min([x for x in trig if x > t_peak], default=np.inf))
     ia = np.flatnonzero(a10)
     action_time = float(t[ia[-1]] - t[ia[0]]) if ia.size else t_burn
 

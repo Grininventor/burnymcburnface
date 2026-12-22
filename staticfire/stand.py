@@ -210,6 +210,11 @@ class StandNode:
                 self.postfire_end = self.fire_start + self.cfg["recording"]["post_fire_s"]
             burnt = self.burn is not None and self.burn["end"] is not None \
                 and now >= self.burn["end"]
+            if self.state == POSTFIRE and (now >= self.postfire_end or burnt) \
+                    and self.external and self.cfg["recording"]["until_stop"]:
+                self.state = WAITING            # keep recording: only STOP ends it
+                self.burn = None
+                self.emit("still_recording")
             if self.state == POSTFIRE and (now >= self.postfire_end or burnt):
                 self.state = SAFE
                 self.arm_key = None
@@ -237,7 +242,10 @@ class StandNode:
         hit, source = None, ""
         if self.sense_idx is not None:
             idx = np.flatnonzero(volts[:, self.sense_idx] > ig["ignition_sense_v"])
-            if idx.size:
+            # while recording until STOP, a voltage that stays on is only one ignition
+            still_on = self.cfg["recording"]["until_stop"] and self._hist.shape[0] and \
+                self._hist[-1, self.sense_idx] > ig["ignition_sense_v"]
+            if idx.size and not still_on:
                 hit, source = int(idx[0]), "sense"
         if hit is None and self.thrust_idx is not None and ig["detect_thrust_n"] > 0 \
                 and self._hist.shape[0] > 10:

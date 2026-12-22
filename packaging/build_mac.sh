@@ -2,7 +2,7 @@
 # Builds the two Mac apps into dist/:
 #   "Static Fire Station.app"         ground station GUI
 #   "Static Fire Stand Simulator.app"  simulated stand, for testing without hardware
-# Usage:  packaging/build_mac.sh      (needs .venv with requirements-station.txt + pyinstaller)
+# Usage:  packaging/build_mac.sh      (needs .venv with requirements-station.txt, requirements-stand-t7.txt + pyinstaller)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -20,7 +20,7 @@ build() {   # name  bundle-id  entry-script  [extra args]
     "$@" "$ROOT/$entry"
 }
 
-build "Static Fire Station" "org.staticfire.station" packaging/station_app.py
+build "Static Fire Station" "org.staticfire.station" packaging/station_app.py --hidden-import labjack.ljm
 build "Static Fire Stand Simulator" "org.staticfire.standsim" packaging/stand_sim_app.py \
   --exclude-module matplotlib --exclude-module pyqtgraph
 
