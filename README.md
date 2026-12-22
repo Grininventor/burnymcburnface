@@ -45,8 +45,10 @@ and Cf for each run.
 There is one connection at a time, opened when you choose a page. The menu locks while the
 stand is armed, so the page with ABORT can't be left.
 
-- Live graphs (**↺ Reset graphs** clears them and restarts their time at 0; recordings are
-  not affected), stand state, radio link health, igniter continuity, recording status.
+- Live graphs with the newest data at two thirds of the width. Zoom or drag them and they
+  stay there; the **A** in a graph's lower left corner makes them follow again.
+  **↺ Reset graphs** clears them and restarts their time at 0 (recordings are not affected).
+- Stand state, radio link health, igniter continuity, recording status.
 - Motor info form (name, propellant mass, throat Ø, …) saved inside each run file.
 - Tare, ARM, FIRE (countdown), and ABORT (the big button, or **Esc** at any time).
 - **Live backup:** while the stand is recording, every telemetry packet is written to
@@ -615,6 +617,18 @@ both ends) also gives:
 One burn only spans a narrow pressure range, so treat its n as indicative. Combine
 burns at different Kn (other throat diameters) for a reliable law.
 
+The graphs of the Analysis page are interactive:
+
+- Move the mouse over a graph to read the time and the recorded values there.
+- The **wheel** zooms; over an axis it zooms only that axis. **Drag** moves the graph. With
+  **Box zoom** on, dragging draws a box to zoom into. **Fit** goes back to the first view and
+  **Whole recording** shows everything that was recorded.
+- **Measure** gives the impulse and the average and peak values between two lines you drag.
+- **Right-click** for the same plot options as on the live graphs (grid, log scale, FFT,
+  derivative, axis limits, export of the picture or the data).
+
+Analysing the same run again keeps the zoom.
+
 **Black background** above the graphs switches them between black and white on screen (the
 choice is remembered). Saved reports are always white, for printing.
 
@@ -677,6 +691,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/station_client.py` | station link logic: commands, live backup, downloads |
 | `staticfire/app.py` | the station window: side menu, home, settings, connections |
 | `staticfire/station.py` | the firing / live graph page and the analysis page |
+| `staticfire/plotview.py` | the interactive graphs of the Analysis page |
 | `staticfire/theme.py`, `units.py` | light and dark looks; metric / imperial display |
 | `staticfire/analysis.py` | performance analysis, plots, reports, `.eng` export |
 | `tests/test_system.py` | protocol tests + simulated end-to-end fires over a lossy link |

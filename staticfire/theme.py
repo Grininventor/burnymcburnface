@@ -69,6 +69,7 @@ QPushButton { background:%(card)s; color:%(text)s; border:1px solid %(line)s;
               border-radius:6px; padding:5px 12px; }
 QPushButton:hover { background:%(hover)s; }
 QPushButton:pressed { background:%(line)s; }
+QPushButton:checked { background:%(accent)s; border-color:%(accent)s; color:white; }
 QPushButton:disabled { color:%(muted)s; background:%(bg)s; }
 QPlainTextEdit, QTableWidget, QListWidget { background:%(field)s; border:1px solid %(line)s;
               border-radius:6px; gridline-color:%(line)s; }

@@ -15,9 +15,9 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from .analysis import (analyze_meta, mean_throat_mm, plot as plot_analysis, plot_burn_rate,
-                       set_background, summary_rows, write_report)
+from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
+from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
@@ -352,6 +352,7 @@ class FiringPage(QtWidgets.QWidget):
         self.shown_from: float | None = None
         self.burnt = False
         self.frozen_at: float | None = None
+        self.x_set: list | None = None    # time range we gave the graphs; other = user zoomed
         self.t_zero = 0.0                 # stand time shown as 0 on the graphs
         self.zero_next = False            # the next sample received becomes 0
 
@@ -688,6 +689,25 @@ class FiringPage(QtWidgets.QWidget):
             y = np.fromiter(self.buf[i], float)
             m = min(len(t), len(y))
             curve.setData(t[-m:], units.value(y[-m:], self.chans[i].get("unit", "")))
+        self.scroll_plots(float(t[0]), float(t[-1]))
+
+    NEWEST_AT = 2 / 3                     # where on the graph the newest data is drawn
+
+    def scroll_plots(self, first: float, last: float) -> None:
+        """Keep the newest data at two thirds of the width, unless the user zoomed or moved
+        the graph; "A" in its corner (or View All) makes it follow again."""
+        if not self.plots:
+            return
+        vb = self.plots[0].vb
+        auto = any(p.vb.autoRangeEnabled()[0] for p in self.plots)
+        if not auto and self.x_set is not None:
+            now, width = vb.viewRange()[0], self.x_set[1] - self.x_set[0]
+            if max(abs(a - b) for a, b in zip(now, self.x_set)) > 1e-3 * width:
+                return
+        self.x_set = [first, first + max(last - first, 1.0) / self.NEWEST_AT]
+        for p in self.plots:
+            p.vb.disableAutoRange(axis="x")
+        vb.setXRange(*self.x_set, padding=0)
 
     def on_event(self, ev: dict):
         e = ev.get("event")
@@ -919,8 +939,6 @@ class FiringPage(QtWidgets.QWidget):
 class AnalysisTab(QtWidgets.QWidget):
     def __init__(self, cfg: dict):
         super().__init__()
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-        from matplotlib.figure import Figure
 
         self.cfg = cfg
         self.run = None
@@ -991,19 +1009,20 @@ class AnalysisTab(QtWidgets.QWidget):
                                + scroll.verticalScrollBar().sizeHint().width() + 4)
 
         self.plots = QtWidgets.QTabWidget()
-        self.fig = Figure(figsize=(9, 6), layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.fig)
-        self.fig_br = Figure(figsize=(9, 6), layout="constrained")
-        self.canvas_br = FigureCanvasQTAgg(self.fig_br)
-        self.plots.addTab(self.canvas, "Thrust and pressure")
-        self.plots.addTab(self.canvas_br, "Burn rate")
+        self.view = ThrustView()
+        self.view_br = BurnRateView()
+        self.shown = ""                       # the run the graphs show
+        self.plots.addTab(self.view, "Thrust and pressure")
+        self.plots.addTab(self.view_br, "Burn rate")
         self.plots.setTabVisible(1, False)
         self.chk_black = QtWidgets.QCheckBox("Black background")
         self.chk_black.setToolTip("On screen only: saved reports stay white, for printing")
         self.chk_black.setChecked(prefs.load("graphs").get("black") is True)
         self.chk_black.toggled.connect(self.set_black)
         self.plots.setCornerWidget(self.chk_black)
-        self.draw()
+        for v in (self.view, self.view_br):
+            v.black = self.chk_black.isChecked()
+            v.redraw()
         split.addWidget(self.plots)
         split.setStretchFactor(1, 1)
         split.setCollapsible(1, False)
@@ -1052,6 +1071,7 @@ class AnalysisTab(QtWidgets.QWidget):
         self.show_results()
 
     def units_changed(self):
+        self.shown = ""                       # the old zoom is in the old units
         if self.res:
             self.show_results()
 
@@ -1066,21 +1086,19 @@ class AnalysisTab(QtWidgets.QWidget):
         self.draw()
 
     def set_black(self, on: bool):
-        self.draw()
+        self.view.set_black(on)
+        self.view_br.set_black(on)
         try:
             prefs.save("graphs", {"black": on})
         except OSError:
             pass                              # it still works until the program closes
 
     def draw(self):
-        black = self.chk_black.isChecked()
-        if self.res:
-            plot_analysis(self.res, self.run, fig=self.fig)
-            if self.res.get("test_type") == "bates":
-                plot_burn_rate(self.res, self.fig_br)
-        for fig, canvas in ((self.fig, self.canvas), (self.fig_br, self.canvas_br)):
-            set_background(fig, black)
-            canvas.draw()
+        """Analysing the same run again keeps the zoom."""
+        same, self.shown = self.shown == self.run["path"], self.run["path"]
+        self.view.show_result(self.res, same)
+        if self.res.get("test_type") == "bates":
+            self.view_br.show_burn(self.res, same)
 
     def save_meta(self):
         if not self.run:
@@ -1145,8 +1163,6 @@ class CombineDialog(QtWidgets.QDialog):
 
     def __init__(self, cfg: dict, parent=None, first: str | None = None):
         super().__init__(parent)
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-        from matplotlib.figure import Figure
         self.setWindowTitle("Combine characterisation burns")
         self.resize(1250, 760)
         self.cfg = cfg
@@ -1184,9 +1200,9 @@ class CombineDialog(QtWidgets.QDialog):
 
         right = QtWidgets.QVBoxLayout()
         lay.addLayout(right, 1)
-        self.fig = Figure(figsize=(8, 5), layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.fig)
-        right.addWidget(self.canvas, 3)
+        self.view = CombinedView()
+        self.view.black = prefs.load("graphs").get("black") is True
+        right.addWidget(self.view, 3)
         self.table = QtWidgets.QTableWidget(0, 0)
         self.table.verticalHeader().hide()
         right.addWidget(self.table, 1)
@@ -1251,23 +1267,21 @@ class CombineDialog(QtWidgets.QDialog):
         self.refit()
 
     def refit(self):
-        from .burnrate import burn_table, combine, plot as plot_combined, summary_rows as rows
+        from .burnrate import burn_table, combine, summary_rows as rows
         use = [self.results[self.list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)]
                for i in range(self.list.count())
                if self.list.item(i).checkState() == QtCore.Qt.CheckState.Checked]
         self.comb = None
         self.b_save.setEnabled(False)
-        self.fig.clear()
+        self.view.show_combined(None)
         if not use:
             self.summary.setText("Add two or more characterisation burns.")
             self.table.setRowCount(0)
-            self.canvas.draw()
             return
         try:
             self.comb = combine(use, self.pmin.value() or None, self.pmax.value() or None)
         except Exception as e:
             self.summary.setText(f"<b>{e}</b>")
-            self.canvas.draw()
             return
         c = self.comb
         html = "<table>" + "".join(f"<tr><td>{k}&nbsp;&nbsp;</td><td><b>{v}</b></td></tr>"
@@ -1282,9 +1296,7 @@ class CombineDialog(QtWidgets.QDialog):
             for j, v in enumerate(r):
                 self.table.setItem(i, j, QtWidgets.QTableWidgetItem(v))
         self.table.resizeColumnsToContents()
-        plot_combined(c, self.fig)
-        set_background(self.fig, prefs.load("graphs").get("black") is True)
-        self.canvas.draw()
+        self.view.show_combined(c)
         self.b_save.setEnabled(True)
 
     def save(self):

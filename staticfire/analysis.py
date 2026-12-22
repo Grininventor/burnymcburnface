@@ -424,58 +424,6 @@ def summary_rows(res: dict) -> list[tuple[str, str]]:
 
 # ------------------------------------------------------------------ outputs
 
-# the plots are drawn for white paper; these are the same colours, readable on black
-DARK = {"#c0392b": "#ff6b5a", "#2471a3": "#5dade2", "#7d3c98": "#c39bd3",
-        "#d68910": "#f5b041", "#bbbbbb": "#666666", "#000000": "#ffffff", "#999999": "#aaaaaa"}
-
-
-def set_background(fig, black: bool) -> None:
-    """Call after drawing: recolours a figure for a black screen background. (White is
-    how the figures are drawn, so for white only the paper itself is reset.)"""
-    from matplotlib.colors import to_hex
-    paper = "black" if black else "white"
-    fig.set_facecolor(paper)
-    if not black:
-        return
-    ink = "#e6e6e6"
-
-    def new(c, default=None):
-        return DARK.get(to_hex(c), default or c)
-    for ax in fig.axes:
-        ax.set_facecolor(paper if ax.patch.get_visible() else "none")
-        ax.title.set_color(ink)
-        ax.tick_params(which="both", colors=ink)
-        for sp in ax.spines.values():
-            sp.set_color("#808080")
-        for lb in (ax.xaxis.label, ax.yaxis.label):
-            c = to_hex(lb.get_color())
-            lb.set_color(ink if c == "#000000" else new(c))
-        for ln in ax.lines:
-            ln.set_color(new(ln.get_color()))
-            ln.set_markeredgecolor(new(ln.get_markeredgecolor()))
-            ln.set_markerfacecolor(new(ln.get_markerfacecolor()))
-        for tx in ax.texts:
-            tx.set_color(ink)
-        for co in ax.collections:
-            fc = co.get_facecolor()
-            if len(fc) == 1 and to_hex(fc[0]) in DARK:
-                co.set_color(DARK[to_hex(fc[0])])
-        for pa in ax.patches:                    # the shaded burn time
-            pa.set_facecolor(new(pa.get_facecolor()))
-            pa.set_edgecolor("none")
-            pa.set_alpha(0.18)
-        lg = ax.get_legend()
-        if lg is not None:                       # its samples copy the old colours
-            h, names = lg.legend_handles, [x.get_text() for x in lg.get_texts()]
-            size, loc = lg.get_texts()[0].get_fontsize(), lg._loc
-            src = {a.get_label(): a for x in fig.axes
-                   for a in (*x.lines, *x.collections, *x.patches)}
-            lg = ax.legend([src.get(n, k) for n, k in zip(names, h)], names, loc=loc,
-                           fontsize=size, facecolor="#1a1a1a", edgecolor="#808080")
-            for x in lg.get_texts():
-                x.set_color(ink)
-
-
 def plot(res: dict, run: dict, path: str | Path | None = None, fig=None):
     import matplotlib
     if path is not None and fig is None:
