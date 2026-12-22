@@ -45,18 +45,15 @@ and Cf for each run.
 There is one connection at a time, opened when you choose a page. The menu locks while the
 stand is armed, so the page with ABORT can't be left.
 
-- The live page has the state, firing controls and event log on the left, on every tab, and:
-  - **Dashboard:** thrust, pressure and temperature in big figures with their peaks, a small
-    graph of thrust and pressure, every sensor, and the quality of the radio link. The
-    **test clock** counts down, then up from ignition, and shows the impulse so far.
-  - **⧉ Window** in the test clock opens the main figures in a small window, to film the
-    screen or to put over a video. Its text grows with the window. It never takes the
-    keyboard, so SHIFT, Space and Esc still go to the main window.
+- The live page has the state, firing controls, event log and radio quality on the left, on every tab, and:
+  - **Dashboard:** thrust, pressure, temperature and impulse in big figures, the **test
+    clock** (down to ignition, then up), and one graph of thrust and pressure.
   - **Thrust, Pressure, Temperature:** one tab per kind of measurement, made from the
     channels in the config file. **All graphs** shows them above each other.
   - **Test setup and runs:** test data, sensors fitted, files on the stand computer.
-- A green sensor only means that values arrive and are within the input's range. An input with
-  nothing connected can look the same, so check the value itself.
+- Under a value you see its peak, or in colour what is wrong with the sensor: **no signal**,
+  **at limit** (overload or a wiring fault) or **check zero**. An input with nothing connected
+  can look normal, so check the value itself.
 - Live peaks come from the radio data, which has fewer samples than the recording. The
   live impulse is added up at the stand from every sample, but with a simpler baseline than
   the analysis. Use the analysis for the real values.
@@ -747,7 +744,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/app.py` | the station window: side menu, home, settings, connections |
 | `staticfire/station.py` | the firing / live graph page and the analysis page |
 | `staticfire/arming.py` | arming switch with servo, SHIFT relay, and a program to try them |
-| `staticfire/dashboard.py` | big values, sensor tiles, link monitor and graphs of the live page |
+| `staticfire/dashboard.py` | big values, link quality and graphs of the live page |
 | `staticfire/plotview.py` | the interactive graphs of the Analysis page |
 | `staticfire/theme.py`, `units.py` | light and dark looks; metric / imperial display |
 | `staticfire/analysis.py` | performance analysis, plots, reports, `.eng` export |

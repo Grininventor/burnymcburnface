@@ -103,8 +103,8 @@ QSplitter::handle { background:transparent; }
 #card QLabel { background:transparent; }
 QLabel#title { font-size:26px; font-weight:bold; }
 QLabel#cardtitle { font-size:18px; font-weight:bold; }
-#panel, #tile { background:%(card)s; border:1px solid %(line)s; border-radius:6px; }
-#panel QLabel, #tile QLabel { background:transparent; }
+#panel { background:%(card)s; border:1px solid %(line)s; border-radius:6px; }
+#panel QLabel { background:transparent; }
 #row { border:none; border-bottom:1px solid %(line)s; }
 QLabel#caption { color:%(muted)s; font-size:11px; font-weight:bold; }
 QLabel#muted { color:%(muted)s; }

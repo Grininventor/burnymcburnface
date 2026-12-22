@@ -16,9 +16,9 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
-from .dashboard import (KINDS, ClockCard, HeaderCell, LinkMonitor, LiveGraph, SensorTile,
-                        TelemetryWindow, ValueCard,
-                        caption, kind_of, panel, set_style, set_text)
+from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, ValueCard, caption,
+                        kind_of, panel, sensor_problem, set_style, set_text, show_clock,
+                        show_number)
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
@@ -224,9 +224,13 @@ class FiringPage(QtWidgets.QWidget):
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
-        self.log.setMinimumHeight(60)
+        self.log.setFixedHeight(96)
         bottom.addWidget(caption("Event log"))
-        bottom.addWidget(self.log, 1)
+        bottom.addWidget(self.log)
+        self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
+        bottom.addSpacing(4)
+        bottom.addWidget(self.monitor)
+        bottom.addStretch(1)
 
         # ---- right: status strip, then the tabs, or the big panel for ignition only
         right = QtWidgets.QVBoxLayout()
@@ -257,7 +261,6 @@ class FiringPage(QtWidgets.QWidget):
         self.b_reset.setToolTip("Clear the live graphs and peaks and restart their time at 0.\n"
                                 "Recordings are not affected")
         self.b_reset.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self.telemetry: TelemetryWindow | None = None
         self.tabs.setCornerWidget(self.b_reset)
 
         self.graphs: list[LiveGraph] = []
@@ -301,7 +304,6 @@ class FiringPage(QtWidgets.QWidget):
         self.b_rec.clicked.connect(self.toggle_rec)
         self.b_live.clicked.connect(self.go_live)
         self.b_reset.clicked.connect(self.reset_graphs)
-        self.clock_card.b_window.clicked.connect(self.open_telemetry)
         self.b_arm.clicked.connect(self.arm_clicked)
         self.b_fire.clicked.connect(self.do_fire)
         self.b_abort.clicked.connect(self.do_abort)
@@ -348,42 +350,27 @@ class FiringPage(QtWidgets.QWidget):
 
     def _dashboard(self) -> QtWidgets.QWidget:
         page = QtWidgets.QWidget()
-        grid = QtWidgets.QGridLayout(page)
-        grid.setContentsMargins(0, 10, 0, 0)
-        grid.setSpacing(12)
+        lay = QtWidgets.QVBoxLayout(page)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(12)
         cards = QtWidgets.QHBoxLayout()
-        cards.setSpacing(12)
+        cards.setSpacing(8)
         for kind in ("thrust", "pressure", "temperature"):
             idx = [i for i in self.plot_idx if kind_of(self.chans[i]) == kind]
             if idx:
                 card = ValueCard(KINDS[kind], self.chans, idx)
                 self.value_cards.append(card)
                 cards.addWidget(card, 1)
-        grid.addLayout(cards, 0, 0)
+        self.impulse_card, self.clock_card = TestCard("Impulse"), TestCard("Test clock")
+        self.impulse_card.setToolTip("Thrust added up at the stand from ignition to burnout.\n"
+                                     "The analysis gives the exact value")
+        cards.addWidget(self.impulse_card, 1)
+        cards.addWidget(self.clock_card, 1)
+        lay.addLayout(cards)
         g = LiveGraph(self.chans, self.plot_idx, overview=True)
         g.setMinimumHeight(140)
         self._add_graph(page, g)
-        grid.addWidget(g, 1, 0)
-        box = panel()
-        bl = QtWidgets.QVBoxLayout(box)
-        bl.setContentsMargins(16, 10, 16, 12)
-        bl.addWidget(caption("Sensors"))
-        tiles = QtWidgets.QGridLayout()
-        tiles.setSpacing(8)
-        bl.addLayout(tiles)
-        self.tiles = [SensorTile(c) for c in self.chans]
-        # unplotted ones last: they are hidden when another system fires
-        for k, tile in enumerate(sorted(self.tiles, key=lambda x: not x.chan.get("plot", True))):
-            tiles.addWidget(tile, k // 7, k % 7)
-        grid.addWidget(box, 2, 0, 1, 2)
-        self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
-        self.monitor.setFixedWidth(200)
-        self.clock_card = ClockCard()
-        self.clock_card.setFixedWidth(200)
-        grid.addWidget(self.clock_card, 0, 1)
-        grid.addWidget(self.monitor, 1, 1)
-        grid.setRowStretch(1, 1)
-        grid.setColumnStretch(0, 1)
+        lay.addWidget(g, 1)
         return page
 
     def _measurement(self, idx: list[int]) -> QtWidgets.QWidget:
@@ -449,10 +436,6 @@ class FiringPage(QtWidgets.QWidget):
         """Before the page is thrown away."""
         for t in (self.timer, self.plot_timer, self.voice_timer, self.clock_timer):
             t.stop()
-        if self.telemetry is not None:
-            self.telemetry.close()
-            self.telemetry.deleteLater()
-            self.telemetry = None
         QtWidgets.QApplication.instance().removeEventFilter(self)
 
     # ------------------------------------------------------------ test clock
@@ -475,28 +458,14 @@ class FiringPage(QtWidgets.QWidget):
         return None if self.mode == "external" else -self.countdown_choice()
 
     def update_clock(self) -> None:
-        win = self.telemetry
-        if win is not None and not win.isVisible():
-            win = None
-        if win is None and not self.clock_card.isVisible():
+        if not self.clock_card.isVisible():
             return
-        st, link, t = self.cl.status, self.cl.link_ok, self.test_time()
-        self.clock_card.show_values(t, st.get("imp"), self.state == "COUNTDOWN" or
-                                    self.t0 is not None)
-        if win is None:
-            return
-        # the live samples come faster than the status
-        vals = [b[-1] if b else None for b in self.buf] if link else []
-        state = self.state if link else "NO LINK"
-        win.show_values(st, link, state, STATE_COLORS.get(state, "#566573"), t, vals,
-                        self.peaks, self.monitor.rate, self.cl.link_age)
-
-    def open_telemetry(self) -> None:
-        if self.telemetry is None:
-            self.telemetry = TelemetryWindow(self.chans, self.plot_idx)
-        self.telemetry.show()
-        self.telemetry.raise_()
-        self.update_clock()
+        t, imp = self.test_time(), self.cl.status.get("imp")
+        self.clock_card.set_values(show_clock(t), "s" if t is not None else "",
+                                   "since ignition" if self.t0 is not None else "to ignition",
+                                   self.state == "COUNTDOWN" or self.t0 is not None)
+        self.impulse_card.set_values(show_number(imp, "N·s") if imp is not None else "–",
+                                     units.name("N·s"), "since ignition", imp is not None)
 
     def set_graph_colours(self, white: bool) -> None:
         for g in self.graphs:
@@ -1015,17 +984,15 @@ class FiringPage(QtWidgets.QWidget):
         self.b_dl.setEnabled(safe and not self.downloading)
         self.b_refresh.setEnabled(safe)
         vals = (st.get("vals") or []) if link else []
+
+        def problem(k: int):
+            c = self.chans[k]
+            calib = self.cfg.get("sensors", {}).get(stand_sensors.get(c["name"], ""), {})
+            return sensor_problem(c, vals[k] if k < len(vals) else None, {**c, **calib},
+                                  c["name"] in self.zero_check)
         for card in self.value_cards:
             if card.isVisible():
-                card.show_values(vals, self.peaks)
-        if self.monitor.isVisible():
-            for k, (c, tile) in enumerate(zip(self.chans, self.tiles)):
-                # e.g. igniter continuity: not wired when another system fires
-                tile.setVisible(mode != "external" or c.get("plot", True))
-                name = stand_sensors.get(c["name"], "")
-                calib = {**c, **self.cfg.get("sensors", {}).get(name, {}), "label": name}
-                tile.update_state(vals[k] if k < len(vals) else None, calib,
-                                  bool(st.get("daq_err")), c["name"] in self.zero_check)
+                card.show_values(vals, self.peaks, problem)
         self.monitor.refresh(self.cl)
         if not self.record:
             self.update_ignition_panel(state, st, col)

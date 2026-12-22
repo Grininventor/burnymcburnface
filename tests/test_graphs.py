@@ -120,18 +120,33 @@ def test_peaks(tab):
         assert np.isnan(tab.peaks).all()
 
 
-def test_sensor_tiles(tab):
-    from staticfire.dashboard import SensorTile
-    t = SensorTile({"name": "thrust", "unit": "N", "range_v": 10})
-    calib = {"scale": 500.0}
-    for v, err, check, text in ((12.0, False, False, "12.00 N"), (None, False, False, "no data"),
-                                (float("nan"), False, False, "no signal"),
-                                (4990.0, False, False, "at limit"),
-                                (-4990.0, False, False, "at limit"),
-                                (600.0, False, True, "check zero"),
-                                (12.0, True, False, "DAQ error")):
-        t.update_state(v, calib, err, check)
-        assert t.state.text() == "● " + text
+def test_figures_fit_in_a_narrow_card(tab):
+    from staticfire.dashboard import TestCard
+    c = TestCard("Impulse")
+    for w in (140, 174, 175, 300):
+        c.resize(w, 112)
+        c.show()
+        for val in ("-10234", "120.4", "24.36"):
+            c.set_values(val, "N·s", "", True)
+            c.layout().activate()
+            c.grab()
+            assert c.val.width() >= c.val.fontMetrics().horizontalAdvance(val), (w, val)
+    c.close()
+
+
+def test_sensor_problems_show_on_the_value_cards(tab):
+    from staticfire.dashboard import sensor_problem
+    c, calib = {"name": "thrust", "unit": "N", "range_v": 10}, {"scale": 500.0}
+    for v, check, want in ((12.0, False, None), (None, False, None),
+                           (float("nan"), False, "no signal"), (4990.0, False, "at limit"),
+                           (-4990.0, False, "at limit"), (600.0, True, "check zero")):
+        p = sensor_problem(c, v, calib, check)
+        assert (p and p[0]) == want
+    card = tab.value_cards[0]
+    card.show_values([1.0, 1.0, 1.0], tab.peaks, lambda i: ("at limit", "bad"))
+    assert card.peak.text() == "● thrust: at limit"
+    card.show_values([1.0, 1.0, 1.0], tab.peaks)
+    assert card.peak.text().startswith("peak")
     tab.on_event({"event": "auto_tare", "check": ["thrust"], "t": 1})
     assert tab.zero_check == {"thrust"}
     tab.on_result("tare", {"msg": "ok"}, None)
