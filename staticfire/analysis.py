@@ -172,8 +172,12 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
     else:
         base = t < t[0] + 0.5
     baselines = {}
+    # chamber pressure: once zeroed on the air pressure before ignition, any transducer
+    # (gauge or absolute) reads gauge, so 1 atm has to be added for the absolute pressure
+    zeroed = pi is not None and (pressure_gauge or bool(run["channels"][pi].get("tare")))
+    p_atm = 101_325.0 if zeroed else 0.0
     for j, c in enumerate(run["channels"]):
-        if c.get("tare") or j == fi:
+        if c.get("tare") or j == fi or (j == pi and zeroed):
             b = float(eng[base, j].mean()) if base.any() else 0.0
             eng[:, j] -= b
             baselines[c["name"]] = b
@@ -265,7 +269,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         res["pressure_integral"] = _trapz(Pb, tb)
         if to_pa and throat_mm:
             at = throat_area_m2(tb, throat_before_mm, throat_after_mm)
-            p_at = _trapz(np.clip(Pb, 0, None) * to_pa * at, tb)        # integral of Pc At
+            p_at = _trapz(np.clip(Pb * to_pa + p_atm, 0, None) * at, tb)   # Pc absolute
             res["throat_mm"] = throat_mm
             res["throat_area_mm2"] = _trapz(at, tb) / t_burn * 1e6 if t_burn else None
             res["cf_avg"] = impulse / p_at if p_at > 0 else None
@@ -277,7 +281,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         res["exit_mm"] = exit_mm
         res["expansion_ratio"] = (exit_mm / throat_mm) ** 2
         if res.get("cf_avg") and res.get("avg_pressure") and to_pa:
-            pc_abs = res["avg_pressure"] * to_pa + (101_325.0 if pressure_gauge else 0.0)
+            pc_abs = res["avg_pressure"] * to_pa + p_atm
             ideal = ideal_cf(res["expansion_ratio"], pc_abs, gamma)
             res["gamma"] = gamma
             res["cf_ideal"] = ideal["cf"]
@@ -298,7 +302,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
             j0, j1, _ = _burn_window(P_all, fs, threshold_pct)
             tp = t[j0:j1 + 1]
             br = burn_rate_analysis(
-                tp, P_all[j0:j1 + 1] * to_pa, g, gauge=pressure_gauge,
+                tp, P_all[j0:j1 + 1] * to_pa, g, gauge=zeroed,
                 throat_area=throat_area_m2(tp, throat_before_mm, throat_after_mm)
                 if throat_before_mm and throat_after_mm else None)
             if "_x" in br and tp[-1] > tp[0]:

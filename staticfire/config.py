@@ -103,7 +103,7 @@ DEFAULTS: dict = {
         "burn_threshold_pct": 5.0,
         "smooth_ms": 0,
         "gamma": 1.2,              # exhaust gamma for the ideal Cf / nozzle efficiency
-        "pressure_gauge": True,    # transducers read gauge pressure (+1 atm for abs)
+        "pressure_gauge": True,    # zero on the air pressure, add 1 atm for absolute
     },
 }
 

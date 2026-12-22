@@ -52,7 +52,8 @@ def synthetic_bates_run(a_mm=5.0, n=0.35, od=50.0, idd=20.0, ln=80.0, grains=2,
     p_g = np.concatenate([np.zeros(pre.size), p_abs - P_ATM])
     rng = np.random.default_rng(1)
     p_bar = p_g / 1e5 + rng.normal(0, noise_bar, tt.size)
-    thrust = 1.5 * np.clip(p_g, 0, None) * at + rng.normal(0, 0.5, tt.size)
+    # Cf = 1.5 on the absolute pressure, fading out as the throat unchokes
+    thrust = 1.5 * (p_g + P_ATM) * at * np.clip(p_g / 0.9e5, 0, 1) + rng.normal(0, 0.5, tt.size)
     mass_g = rho * g.v0 * 1e6
     run = {"t": tt, "eng": np.column_stack([thrust, p_bar]),
            "channels": [{"name": "thrust", "unit": "N", "tare": True},
@@ -251,7 +252,7 @@ def eroding_bates_run(d0=35.0, d1=37.0, a=5.0, n=0.35, rho=1.80, cstar=1450.0, f
     p, at = np.array(p).T
     pre = np.zeros(int(fs))
     p_g = np.concatenate([pre, p - P_ATM, pre])
-    thrust = np.concatenate([pre, 1.5 * (p - P_ATM) * at, pre])
+    thrust = np.concatenate([pre, 1.5 * p * at, pre])
     tt = np.arange(p_g.size) / fs
     return {"t": tt, "eng": np.column_stack([thrust, p_g / 1e5]),
             "channels": [{"name": "thrust", "unit": "N", "tare": True},
@@ -270,9 +271,7 @@ def test_steady_erosion_is_followed_through_the_burn():
     assert res["n"] == pytest.approx(0.35, abs=0.01)
     assert res["a_mm_s_mpa"] == pytest.approx(5.0, rel=0.02)
     assert res["cf_avg"] == pytest.approx(1.5, rel=0.005)
-    # c* and Cf integrate gauge pressure, so c* reads low by about 1 atm / Pc
-    gauge = 1 - 0.101325 / res["p_avg_abs_mpa"]
-    assert res["c_star_m_s"] == pytest.approx(1450 * gauge, rel=0.01)
+    assert res["c_star_m_s"] == pytest.approx(1450, rel=0.01)      # as simulated
     g = Bates(98.0, 40.0, 120.0, 5)
     assert res["kn_initial"] == pytest.approx(g.burn_area(0) / (math.pi * 0.0175 ** 2))
     assert res["kn_final"] == pytest.approx(g.burn_area(g.web) / (math.pi * 0.0185 ** 2))
@@ -326,3 +325,25 @@ def test_throat_after_burn_in_the_form():
     f.set_meta({"test_type": "static", "throat_mm": 8.0})  # next run: not measured
     assert f.get_meta()["throat_after_mm"] == 0
     assert not f.form.isRowVisible(f.throat_lbl)
+
+
+def test_gauge_and_absolute_transducers_give_the_same_results():
+    from staticfire.analysis import analyze
+    t = np.arange(0, 6, 0.001)
+    on = (t > 2) & (t < 4)
+    thrust, gauge = np.where(on, 150.0, 0.0), np.where(on, 25.0, 0.0)
+
+    def go(rest, tare, setting):
+        run = {"t": t, "eng": np.c_[thrust, gauge + rest], "meta": {},
+               "channels": [{"name": "thrust", "unit": "N", "tare": True},
+                            {"name": "pressure", "unit": "bar", "tare": tare}],
+               "events": [{"event": "ignition", "t": 1.9}]}
+        return analyze(run, 0.15, 8.0, exit_mm=16.0, pressure_gauge=setting)
+    want = 26.01325e5 * np.pi * 0.004 ** 2 * 2 / 0.15
+    for rest, tare, setting in ((0, True, True), (1.01325, True, True), (1.01325, True, False),
+                                (1.01325, False, True), (1.01325, False, False)):
+        r = go(rest, tare, setting)
+        assert r["c_star_m_s"] == pytest.approx(want, rel=2e-3)
+        assert r["c_star_m_s"] * r["cf_avg"] == pytest.approx(r["ve_m_s"])
+        assert r["cf_ideal"] == pytest.approx(1.451, abs=0.002)
+        assert r["avg_pressure"] == pytest.approx(25 if tare or setting else 26.013, abs=0.01)

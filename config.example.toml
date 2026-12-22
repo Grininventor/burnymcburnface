@@ -74,7 +74,7 @@ name     = "pressure"
 physical = "ai1"
 terminal = "diff"
 range_v  = 10.0
-tare     = true           # gauge sensor: zero = chamber at atmospheric before ignition
+tare     = true           # zero = air pressure before ignition (gauge or absolute sensor)
 sensors  = ["P-250bar", "P-400bar"]
 sensor   = "P-250bar"
 
@@ -171,4 +171,5 @@ pressure_channel   = "pressure"
 burn_threshold_pct = 5.0
 smooth_ms          = 0
 gamma              = 1.2      # exhaust gamma, for the ideal Cf and nozzle efficiency
-pressure_gauge     = true     # pressure transducers read gauge (burn rate uses absolute)
+pressure_gauge     = true     # keep true, also for absolute transducers: the tare removes
+                              # the air pressure and the analysis adds it back

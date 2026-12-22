@@ -83,8 +83,8 @@ stand is armed, so the page with ABORT can't be left.
 | Motor class | NAR letter + class fill %, designation e.g. `H150` |
 | Ignition delay | Time from the stand energising the igniter to the start of thrust |
 | Pressure | Peak, burn-average, ∫P dt |
-| c\* | ∫Pc dt · A_t / m_prop (needs the throat diameter and propellant mass) |
-| Cf | It / (∫Pc dt · A_t) |
+| c\* | ∫Pc dt · A_t / m_prop, Pc absolute (needs the throat diameter and propellant mass) |
+| Cf | It / (∫Pc dt · A_t), Pc absolute |
 
 The pressure unit for c\*/Cf is taken from the channel unit (`Pa`, `kPa`, `bar`, `MPa`, `psi`).
 
@@ -654,6 +654,11 @@ Both types give total impulse, Isp, thrust and pressure figures, c* and the meas
 With the exit Ø: expansion ratio, ideal Cf (`gamma` under `[analysis]`) and nozzle
 efficiency.
 
+c*, Cf and the burn rate use **absolute** chamber pressure. The pressure is zeroed on the air
+pressure before ignition and 1 atm is added back, so gauge and absolute transducers (which
+read about 1 bar at rest) give the same results with the same settings. The peak and average
+pressures shown are above atmospheric.
+
 A **characterisation burn** (BATES grains: inhibited outside, burning on the core and
 both ends) also gives:
 - propellant density (from the mass and grain volume: a check on the casting),
@@ -663,8 +668,7 @@ both ends) also gives:
   a constant c*, the propellant burnt so far follows the pressure integral. The BATES
   geometry turns that into web regression, so burn rate against pressure through the
   burn, fitted over the middle 10–90 % (not the start and tail-off). Shown on the
-  **Burn rate** tab. Chamber pressure is taken as absolute (gauge + 1 atm, set
-  `pressure_gauge = false` for absolute transducers).
+  **Burn rate** tab. This uses absolute pressure (see below).
 
 One burn only spans a narrow pressure range, so treat its n as indicative. Combine
 burns at different Kn (other throat diameters) for a reliable law.
