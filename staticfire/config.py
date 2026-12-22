@@ -65,6 +65,10 @@ DEFAULTS: dict = {
         "max_bytes_per_s": None,
         "chunk_size": 180,
     },
+    "screen": {
+        "enabled": True,          # send status to staticfire.screen on this computer
+        "port": 5761,
+    },
     "station": {
         "data_dir": "runs_station",
         "plot_window_s": 30,

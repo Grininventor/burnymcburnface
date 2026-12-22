@@ -143,6 +143,10 @@ baud          = 57600
 max_bytes_per_s = 0           # 0 = unlimited; ~5000 for a 64 kbps SiK radio
 chunk_size    = 180           # file download chunk (keep < radio packet size)
 
+[screen]
+enabled = true     # status for `python -m staticfire.screen` on the stand computer
+port    = 5761
+
 [station]
 data_dir      = "runs_station"
 plot_window_s = 30

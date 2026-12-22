@@ -1,0 +1,21 @@
+# systemd unit: status screen at the stand (Raspberry Pi OS Lite, no desktop).
+# `bash setup/pi_setup.sh --screen` installs it with the right user and paths.
+[Unit]
+Description=Static fire stand status screen
+StartLimitIntervalSec=0
+
+[Service]
+User=pi
+SupplementaryGroups=video render input
+WorkingDirectory=/home/pi/DAQ
+Environment=SDL_VIDEODRIVER=kmsdrm
+ExecStart=/home/pi/DAQ/.venv/bin/python -m staticfire.screen --config config.toml
+Restart=always
+RestartSec=5
+# never compete with the stand program
+Nice=10
+CPUWeight=20
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

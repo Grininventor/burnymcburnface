@@ -323,6 +323,24 @@ python3 -m venv .venv
 6. Record to a USB stick or SSD if you can (`recording.data_dir`); SD cards don't like
    sudden power loss.
 
+### Status screen at the stand (optional)
+Made for an 800×480 HDMI display such as the Newhaven NHD-5.0-HDMI-N-RSXP (5.0–7.0 V on its
+own 5.5 × 2.1 mm plug, centre positive; **not** 12 V). On Raspberry Pi OS **Lite**:
+```bash
+bash setup/pi_setup.sh --screen
+```
+It then starts at every boot and shows the state, station link, sensors, igniter continuity,
+recording, live values, IP address and free disk space. If there is no picture, add
+`video=HDMI-A-1:800x480@60` to the end of the line in `/boot/firmware/cmdline.txt`.
+
+It is a separate, low-priority program that only listens to the stand, so it can't disturb
+a test. **It is not a safety indicator:** the arm key makes the stand safe to approach, not
+the screen. If the stand program stops it shows NO DATA, and the dots at the bottom right
+stop moving if the screen freezes.
+
+To see it on any computer: `pip install pygame-ce`, then run the stand and
+`python -m staticfire.screen --config config.toml --window`.
+
 ### Stand: laptop + NI USB-6008
 Windows is the safe choice. The NI-DAQmx driver is not available
 on macOS. NI ships a Linux driver too, but check that it supports the USB-6008 before
@@ -496,6 +514,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
 | `staticfire/runfile.py` | crash-safe recorder, `.npz` run format, CSV import/export |
 | `staticfire/protocol.py` | COBS + CRC16 framing, message types |

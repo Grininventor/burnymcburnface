@@ -31,9 +31,11 @@ system may still fire.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import queue
 import secrets
+import socket
 import threading
 import time
 import zlib
@@ -110,6 +112,9 @@ class StandNode:
         self.burn: dict | None = None       # burnout watch after ignition
 
         self.file_q: queue.Queue = queue.Queue()
+        self._screen_addr = ("127.0.0.1", int(cfg["screen"]["port"]))
+        self._screen_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._screen_sock.setblocking(False)
 
     # ------------------------------------------------------------ radio out
     def send(self, mtype: int, body: bytes = b"") -> None:
@@ -590,12 +595,26 @@ class StandNode:
             st["arm_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.arm_time))
         return st
 
+    SCREEN_S = 0.2
+
+    def _send_screen(self) -> None:
+        """Status for the optional screen program (staticfire.screen) on this
+        computer. Fire and forget: it can never block or stop the stand."""
+        try:
+            st = self.status()
+            st["link"] = (time.monotonic() - self.last_hb
+                          < self.cfg["safety"]["link_timeout_s"]) and self.last_hb > 0
+            self._screen_sock.sendto(json.dumps(st).encode(), self._screen_addr)
+        except Exception as e:
+            log.debug("screen: %s", e)
+
     def run(self) -> None:
         self.running = True
         threading.Thread(target=self.daq_loop, daemon=True, name="daq").start()
         threading.Thread(target=self.file_loop, daemon=True, name="file").start()
         status_dt = 1.0 / self.cfg["telemetry"]["status_hz"]
         next_status = 0.0
+        next_screen = 0.0 if self.cfg["screen"]["enabled"] else float("inf")
         log.info("stand node running (%s), channels: %s",
                  "SIMULATOR" if self.simulate else self.cfg["daq"]["backend"], self.names)
         try:
@@ -614,6 +633,9 @@ class StandNode:
                     self.send_json(P.Msg.STATUS, self.status())
                     fast = self.state in (ARMED, COUNTDOWN, FIRING)
                     next_status = time.monotonic() + (min(status_dt, 0.2) if fast else status_dt)
+                if time.monotonic() >= next_screen:
+                    self._send_screen()
+                    next_screen = time.monotonic() + self.SCREEN_S
         finally:
             self.shutdown()
 
@@ -626,6 +648,7 @@ class StandNode:
             if self.rec.active:
                 self._finish_recording()
             self.tx.close()
+            self._screen_sock.close()
 
 
 def main(argv=None) -> None:

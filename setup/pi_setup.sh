@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets up a Raspberry Pi (1, 2, 3 or newer) as the T7 stand computer.
-#   bash setup/pi_setup.sh
+#   bash setup/pi_setup.sh              # add --screen for the HDMI status screen
 # Installs Python packages with apt, and LabJack's LJM driver (downloaded from
 # files.labjack.com) if it is missing. Asks for your password (sudo).
 set -euo pipefail
@@ -46,6 +46,15 @@ fi
 
 sudo usermod -aG dialout "$USER"          # serial radio access, after the next login
 [ -f config.toml ] || cp config.t7.example.toml config.toml
+if [ "${1:-}" = --screen ]; then
+  sudo apt-get install -y python3-pygame libegl1 libgles2 libgl1-mesa-dri
+  sed -e "s|^User=.*|User=$USER|" -e "s|/home/pi/DAQ|$PWD|g" docs/staticfire-screen.service \
+    | sudo tee /etc/systemd/system/staticfire-screen.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now staticfire-screen
+  echo "Status screen installed. Its log: journalctl -u staticfire-screen -f"
+fi
+
 echo
 echo "Unplug and replug the T7, then check it with:"
 echo "  .venv/bin/python -m staticfire.t7check"
