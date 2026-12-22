@@ -535,15 +535,29 @@ the only rule when
 there is no thrust channel or `end_on_burnout = false`. All of these are under
 `[recording]` in the config.
 
-Voice options under `[station]` in the config:
+### Voice
+
+Press **Voice…** next to *Voice announcements* (or the **Voice** menu) to choose a voice,
+**▶ Listen** to it, and check its timing: each word should fall together with the flashing
+number. If the words come late, raise **Speak earlier by**; Bluetooth speakers often need
+150–250 ms. The choice is saved on this computer.
+
+| System | Voices |
+|---|---|
+| macOS | the built-in ones; better ones can be downloaded in the system's accessibility settings |
+| Windows | the installed desktop voices (e.g. David, Zira, Hazel). Narrator's "Natural" voices aren't offered to other programs |
+| Linux | espeak-ng: `sudo apt install espeak-ng` |
+
+The phrases are prepared once per voice, so they play at once. Every word starts early by
+the time it takes to get to its loud part (up to 0.14 s for "three"), so the beat you hear
+falls on the second. The first number can't start before FIRE, so it still comes slightly
+late. Nothing is said between "Ignition" and the end of the test, except a lost radio link.
+
+Defaults in the config, under `[station]`, used until a voice is chosen in the window:
 ```toml
 voice = true            # spoken countdown and announcements
-voice_name = ""         # macOS voice, e.g. "Samantha" or "Daniel" (list them: say -v '?')
+voice_name = ""         # "" = the system's default voice
 ```
-On macOS the phrases are rendered once with the built-in voice and cached, so they
-start without delay. The countdown is timed from the stand's own countdown, corrected
-for radio latency, so "One" and "Ignition" line up with the real ignition to within
-about 0.1 s. On Windows and Linux, the system text-to-speech is used.
 
 ### Test types and results
 
@@ -565,6 +579,9 @@ both ends) also gives:
 
 One burn only spans a narrow pressure range, so treat its n as indicative. Combine
 burns at different Kn (other throat diameters) for a reliable law.
+
+**Black background** above the graphs switches them between black and white on screen (the
+choice is remembered). Saved reports are always white, for printing.
 
 **Save summary…** in the Analysis tab writes the test data, the results and the plots as:
 - **PDF**: one file.
@@ -613,6 +630,8 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
 | `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
+| `staticfire/prefs.py` | choices remembered on this computer (voice, graph colours) |
+| `staticfire/voice.py`, `speech.py` | spoken countdown, voice window; phrases to sound files per system |
 | `staticfire/speaker.py` | the buzzer sounds on a computer's speaker |
 | `staticfire/direct.py` | T7 on the station computer: record only, no radio |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |

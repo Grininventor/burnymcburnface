@@ -245,7 +245,7 @@ port    = 5761
 data_dir      = "runs_station"
 plot_window_s = 30
 voice         = true    # spoken countdown and announcements
-voice_name    = ""      # macOS voice for `say -v` (e.g. "Samantha"), "" = default
+voice_name    = ""      # "" = system default. A choice made in the Voice window comes first
 
 [analysis]
 thrust_channel     = "thrust"

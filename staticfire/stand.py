@@ -671,7 +671,7 @@ class StandNode:
             "vals": [round(float(v), 3) for v in self.latest_eng],
         }
         if self.state == COUNTDOWN:
-            st["countdown"] = round(max(0.0, self.countdown_end - now), 1)
+            st["countdown"] = round(max(0.0, self.countdown_end - now), 3)
         if self.state == WAITING:
             st["wait_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.wait_start))
         if self.state == ARMED:

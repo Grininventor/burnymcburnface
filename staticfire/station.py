@@ -18,13 +18,14 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import (analyze_meta, mean_throat_mm, plot as plot_analysis, plot_burn_rate,
-                       summary_rows, write_report)
+                       set_background, summary_rows, write_report)
 from .config import MAX_POST_BURN_S, load_config
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
 from .testinfo import TestInfoForm, spin
-from .voice import CountdownCaller, Voice
+from . import prefs, speech
+from .voice import CountdownCaller, Voice, VoiceDialog
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -213,7 +214,13 @@ class TestTab(QtWidgets.QWidget):
         sl.addWidget(self.ext_note)
         self.chk_voice = QtWidgets.QCheckBox("Voice announcements (countdown)")
         self.chk_voice.setChecked(bool(cfg["station"].get("voice", True)))
-        sl.addWidget(self.chk_voice)
+        vrow = QtWidgets.QHBoxLayout()
+        vrow.addWidget(self.chk_voice, 1)
+        self.b_voice = QtWidgets.QPushButton("Voice…")
+        self.b_voice.setToolTip("Choose the voice, listen to it and adjust its timing")
+        self.b_voice.clicked.connect(self.choose_voice)
+        vrow.addWidget(self.b_voice)
+        sl.addLayout(vrow)
         self.mode = None
         bottom.addWidget(sbox)
 
@@ -322,11 +329,13 @@ class TestTab(QtWidgets.QWidget):
         self.left_scroll.setMinimumWidth(left_w.minimumSizeHint().width() + sb + 4)
         self.left_scroll.setMinimumHeight(120)
 
-        self.voice = Voice(cfg["station"].get("voice_name", ""),
-                           int(max(self.cd_buttons)), self)
+        pick = speech.load_choice()          # made in the Voice window on this computer
+        self.voice = Voice(pick.get("voice_name", cfg["station"].get("voice_name", "")),
+                           int(max(self.cd_buttons)), self, pick.get("earlier_ms", 0))
+        self.voice_dlg = None
         self.chk_voice.toggled.connect(lambda on: setattr(self.voice, "enabled", on))
         self.voice.enabled = self.chk_voice.isChecked()
-        self.caller = CountdownCaller(int(max(self.cd_buttons)))
+        self.caller = CountdownCaller(int(max(self.cd_buttons)), self.voice.lead)
         self.last_link = None
         self.shift = False
         QtWidgets.QApplication.instance().installEventFilter(self)
@@ -344,7 +353,8 @@ class TestTab(QtWidgets.QWidget):
         self.timer.start()
         self.plot_timer = QtCore.QTimer(self, interval=50, timeout=self.update_plots)
         self.plot_timer.start()
-        self.voice_timer = QtCore.QTimer(self, interval=20, timeout=self.voice_tick)
+        self.voice_timer = QtCore.QTimer(self, interval=10, timeout=self.voice_tick)
+        self.voice_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.refresh()
 
 
@@ -509,6 +519,8 @@ class TestTab(QtWidgets.QWidget):
 
     def on_status(self, st: dict):
         prev, self.state = self.state, st.get("state", "?")
+        if self.voice_dlg is not None and self.state != "SAFE":
+            self.voice_dlg.close()     # so that Esc is ABORT again
         if self.state == "COUNTDOWN" and prev != "COUNTDOWN" and self.caller.said:
             self.caller.reset()        # new countdown, even if its start event was lost
         if self.state == "COUNTDOWN" and "countdown" in st:
@@ -562,6 +574,27 @@ class TestTab(QtWidgets.QWidget):
         for p in self.plots:
             p.enableAutoRange()
         self.plot_dirty = True
+
+    def choose_voice(self):
+        if self.state not in ("SAFE", "NO LINK", "?"):
+            self.say("choose the voice when the stand is SAFE")
+            return
+        if self.voice_dlg is None:
+            # not modal: ABORT must stay reachable
+            self.voice_dlg = VoiceDialog(self.voice.name, self.voice.earlier_ms, self)
+            self.voice_dlg.chosen.connect(self.set_voice)
+            self.voice_dlg.finished.connect(lambda _: setattr(self, "voice_dlg", None))
+        self.voice_dlg.show()
+        self.voice_dlg.raise_()
+
+    def set_voice(self, name: str, earlier_ms: int):
+        self.voice.earlier_ms = earlier_ms
+        self.voice.use(name, fresh=not name)     # the system default may have changed
+        try:
+            speech.save_choice(name, earlier_ms)
+        except OSError as e:
+            self.say(f"could not save the voice choice: {e}")
+        self.say(f"voice: {name or 'system default'}")
 
     def voice_tick(self):
         if self.state != "COUNTDOWN" and "ignition" in self.caller.said or \
@@ -727,6 +760,7 @@ class TestTab(QtWidgets.QWidget):
         self.post_burn.setEnabled(state not in ("ARMED", "COUNTDOWN", "FIRING", "WAITING",
                                                 "POSTFIRE"))      # it is sent when arming
         self.b_tare.setEnabled(safe)
+        self.b_voice.setEnabled(state in ("SAFE", "NO LINK"))
         stand_sensors = st.get("sensors", {})
         for ch, cb in self.sensor_boxes.items():
             cb.setEnabled(safe and not rec)
@@ -843,6 +877,12 @@ class AnalysisTab(QtWidgets.QWidget):
         self.plots.addTab(self.canvas, "Thrust and pressure")
         self.plots.addTab(self.canvas_br, "Burn rate")
         self.plots.setTabVisible(1, False)
+        self.chk_black = QtWidgets.QCheckBox("Black background")
+        self.chk_black.setToolTip("On screen only: saved reports stay white, for printing")
+        self.chk_black.setChecked(prefs.load("graphs").get("black") is True)
+        self.chk_black.toggled.connect(self.set_black)
+        self.plots.setCornerWidget(self.chk_black)
+        self.draw()
         split.addWidget(self.plots)
         split.setStretchFactor(1, 1)
         split.setCollapsible(1, False)
@@ -894,13 +934,25 @@ class AnalysisTab(QtWidgets.QWidget):
             self.table.setItem(i, 0, QtWidgets.QTableWidgetItem(k))
             self.table.setItem(i, 1, QtWidgets.QTableWidgetItem(v))
         self.table.resizeColumnsToContents()
-        plot_analysis(self.res, self.run, fig=self.fig)
-        self.canvas.draw()
-        bates = self.res.get("test_type") == "bates"
-        self.plots.setTabVisible(1, bates)
-        if bates:
-            plot_burn_rate(self.res, self.fig_br)
-            self.canvas_br.draw()
+        self.plots.setTabVisible(1, self.res.get("test_type") == "bates")
+        self.draw()
+
+    def set_black(self, on: bool):
+        self.draw()
+        try:
+            prefs.save("graphs", {"black": on})
+        except OSError:
+            pass                              # it still works until the program closes
+
+    def draw(self):
+        black = self.chk_black.isChecked()
+        if self.res:
+            plot_analysis(self.res, self.run, fig=self.fig)
+            if self.res.get("test_type") == "bates":
+                plot_burn_rate(self.res, self.fig_br)
+        for fig, canvas in ((self.fig, self.canvas), (self.fig_br, self.canvas_br)):
+            set_background(fig, black)
+            canvas.draw()
 
     def save_meta(self):
         if not self.run:
@@ -1102,6 +1154,7 @@ class CombineDialog(QtWidgets.QDialog):
                 self.table.setItem(i, j, QtWidgets.QTableWidgetItem(v))
         self.table.resizeColumnsToContents()
         plot_combined(c, self.fig)
+        set_background(self.fig, prefs.load("graphs").get("black") is True)
         self.canvas.draw()
         self.b_save.setEnabled(True)
 
@@ -1148,6 +1201,8 @@ class MainWindow(QtWidgets.QMainWindow):
         g = scr.availableGeometry() if scr is not None else QtCore.QRect(0, 0, 1400, 900)
         self.resize(min(1400, int(g.width() * 0.95)), min(900, int(g.height() * 0.92)))
         m = self.menuBar().addMenu("File")
+        self.menuBar().addMenu("Voice").addAction("Choose voice and timing…",
+                                                  self.test.choose_voice)
         cfg_path = cfg.get("_config_path", "")
 
         def open_path(p):
