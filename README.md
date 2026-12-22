@@ -36,10 +36,10 @@ and Cf for each run.
 
 | Page | What it does |
 |---|---|
-| **Launch** | launch control: ignition, wind, weather, GPS position and map on one page, no test data is recorded |
+| **Launch** | launch control: ignition, wind, weather, GPS position and map on one page, then the rocket's telemetry in flight. No test data is recorded |
 | **DAQ** | records a test. Choose **Remote DAQ** (the stand records and fires, over the radio) or **Local DAQ** (a T7 connected to this computer; no radio, no firing) |
-| **Analysis** | results, graphs and reports of recorded tests |
 | **Ignition** | fires motors, launches, fireworks and more over the radio, **no test data is recorded** |
+| **Analysis** | results, graphs and reports of recorded tests |
 | **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
 | **Settings** | metric / imperial, light / dark, live graph colour, voice, start page, offline maps |
 
@@ -557,6 +557,25 @@ If the stand computer fails, plug the T7 into the station laptop. In the station
 6. Record to a USB stick or SSD if you can (`recording.data_dir`); SD cards don't like
    sudden power loss.
 
+### Rocket telemetry (Altus Metrum, optional)
+Plug a **TeleDongle** into the **station** computer and open **Launch**. The app finds it and shows
+TeleMetrum, TeleMega and TeleMini altimeters. Set the altimeter's frequency and data rate in
+**Settings → Rocket telemetry**. Close AltosUI first: only one program can use the receiver.
+- **Pad** tab: one line with the rocket's state and anything wrong (IDLE, low battery, igniter
+  open, no GPS). It is information only and never blocks or allows ARM.
+- **Flight** tab, opens by itself at lift-off: state, height, speed, acceleration, distance and
+  direction from the pad, map with the path, height graph, and the last position for recovery.
+- **Try a simulated flight** there works without a receiver.
+
+Each flight is saved in the station's data folder as `flight_<date>_<time>_<serial>.telem` (the
+received lines, as AltosUI writes them) and `.csv` (the values).
+
+The app only listens. It can't configure the altimeter or fire its igniters: use AltosUI for
+that. TeleMini 3 sends no voltages the app can read. The reader (`staticfire/altus.py`) was written
+from the [published packet format](https://altusmetrum.org/AltOS/doc/telemetry.html) and contains no
+AltOS code. It decodes the example packet of that document, but was **not yet tried with a real
+TeleDongle**: check it against AltosUI before relying on it.
+
 ### Status screen at the stand (optional)
 Made for an 800×480 HDMI display, such as the Elecrow 5" (5 V, about 0.3 A). Raspberry Pi 4 and
 5 have **micro** HDMI sockets: use the one next to the power plug. Touch isn't used, so its USB
@@ -842,6 +861,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/voice.py`, `speech.py` | spoken countdown, voice window; phrases to sound files per system |
 | `staticfire/speaker.py` | the buzzer sounds on a computer's speaker |
 | `staticfire/direct.py` | T7 on the station computer: record only, no radio |
+| `staticfire/altus.py`, `flight_view.py` | rocket telemetry from an Altus Metrum TeleDongle, and the Flight tab |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
 | `staticfire/runfile.py` | crash-safe recorder, `.npz` run format, CSV import/export |

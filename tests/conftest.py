@@ -14,4 +14,7 @@ def silent(monkeypatch):
     from staticfire import sitemap
     monkeypatch.setattr(sitemap, "_maps", None)
     monkeypatch.setattr(sitemap.Maps, "_start", lambda self, url, done: done(None, "no internet"))
+    # and no receiver that happens to be plugged in is opened
+    from staticfire import altus
+    monkeypatch.setattr(altus, "find_receiver", lambda: "")
     monkeypatch.setattr(voice.Voice, "speak", lambda self, key: None)

@@ -25,24 +25,26 @@ from .config import DEFAULTS, load_config
 from .station import AnalysisTab, Bridge, FiringPage
 from .station_client import StationClient
 from .testinfo import UnitSpin
+from .altus import Telemetry
+from .flight_view import RocketSettings, load_settings as rocket_settings
 from .voice import Voice, VoiceDialog
 from .sitemap import OfflineMaps, maps
 from .weather_page import WeatherPage
 
 log = logging.getLogger("app")
 
-PAGES = [("home", "Home"), ("launch", "Launch"), ("daq", "DAQ"), ("analysis", "Analysis"),
-         ("ignition", "Ignition"), ("weather", "Weather"), ("settings", "Settings")]
+PAGES = [("home", "Home"), ("launch", "Launch"), ("daq", "DAQ"), ("ignition", "Ignition"),
+         ("analysis", "Analysis"), ("weather", "Weather"), ("settings", "Settings")]
 DAQ_PAGES = {"station": "Remote DAQ", "local": "Local DAQ"}      # chosen on the DAQ page
 FIRING_PAGES = (*DAQ_PAGES, "ignition", "launch")
 CARDS = [
-    ("launch", "Launch", "Launch control: ignition with the wind, weather and location of the "
-                         "pad on one page."),
+    ("launch", "Launch", "Launch control: ignition, wind, weather and location of the pad, "
+                         "then the rocket's telemetry in flight."),
     ("daq", "DAQ", "Record a static fire: thrust, pressure, temperatures. Over the radio, or "
                    "from a T7 on this computer."),
-    ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
     ("ignition", "Ignition", "Fire motors, launches, fireworks and more over the radio. No "
                              "test data is recorded."),
+    ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
     ("weather", "Weather", "Wind, temperature, pressure and GPS position at the stand."),
     ("settings", "Settings", "Units, colours, voice and files."),
 ]
@@ -58,7 +60,7 @@ CHOICES = {
     "theme": [("Same as the system", "system"), ("Light", "light"), ("Dark", "dark")],
     "live": [("Dark", "black"), ("White (easier to read in sunlight)", "white")],
     "start": [("Home", "home"), ("Launch", "launch"), ("Remote DAQ", "station"),
-              ("Analysis", "analysis"), ("Ignition", "ignition"), ("Weather", "weather")],
+              ("Ignition", "ignition"), ("Analysis", "analysis"), ("Weather", "weather")],
 }
 
 
@@ -191,6 +193,8 @@ class SettingsPage(QtWidgets.QScrollArea):
         self.b_voice.clicked.connect(main.choose_voice)
         self.voice_lbl = QtWidgets.QLabel()
         f.addRow(self.voice_lbl, self.b_voice)
+        f = box("Rocket telemetry (Altus Metrum)")
+        f.addRow(RocketSettings(main.altus))
         f = box("Offline maps")
         self.maps = OfflineMaps()
         f.addRow(self.maps)
@@ -228,6 +232,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app.styleHints().colorSchemeChanged.connect(self.system_colours_changed)
         self.cfg_error = ""
         self.cfg = self.read_config()
+        self.altus = Telemetry(self.cfg["station"]["data_dir"], rocket_settings())
         self.kind = ""                       # connection open now: "", "radio" or "daq" (T7 here)
         self.daq_choice = ""                 # "station" or "local", as long as it is connected
         self.client = self.node = self.node_thread = None
@@ -454,6 +459,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.show_config_info()
             return self.cfg_error
         self.cfg = cfg
+        self.altus.folder = cfg["station"]["data_dir"]
         self.show_config_info()
         try:
             client = StationClient(cfg)
@@ -535,6 +541,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ev.ignore()
             return
         self.timer.stop()
+        self.altus.stop()
         ev.accept()
 
     # ------------------------------------------------------------ settings

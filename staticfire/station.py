@@ -25,7 +25,8 @@ from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
 from .testinfo import TestInfoForm, spin
-from . import prefs, theme, units
+from . import altus, prefs, theme, units
+from .flight_view import FlightView
 from .voice import CountdownCaller
 from .weather import air_text, wind_text
 from .sitemap import SiteMap
@@ -434,7 +435,7 @@ class FiringPage(QtWidgets.QWidget):
         """Launch control: the clock above the weather and location of the pad."""
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(0, 10, 0, 0)
         lay.setSpacing(12)
         top = QtWidgets.QFrame()
         top.setObjectName("card")
@@ -456,13 +457,42 @@ class FiringPage(QtWidgets.QWidget):
         lay.addLayout(row, 1)
         self.pad = WeatherView(graphs=False)
         lay.addWidget(self.pad)
-        return w
+        self.rocket_line = QtWidgets.QLabel()
+        self.rocket_line.setWordWrap(True)
+        lay.insertWidget(0, self.rocket_line)
+        self.altus = getattr(self.main, "altus", None) or altus.Telemetry(
+            self.cfg["station"]["data_dir"])
+        self.flight = FlightView(self.altus)
+        self.followed_flight = None            # the flight whose lift-off opened the tab
+        self.launch_tabs = QtWidgets.QTabWidget()
+        self.launch_tabs.setDocumentMode(True)
+        self.launch_tabs.tabBar().setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.launch_tabs.addTab(w, "Pad")
+        self.launch_tabs.addTab(self.flight, "Flight")
+        return self.launch_tabs
+
+    def update_rocket(self) -> None:
+        """The rocket's telemetry. Shown only: it never changes what can be armed or fired."""
+        text, col = self.flight.line()
+        self.rocket_line.setVisible(bool(text))
+        set_text(self.rocket_line, text)
+        set_style(self.rocket_line, f"color:{theme.c(col)};font-weight:bold")
+        with self.altus.lock:
+            r = self.flight.rocket()
+            lift = (r.serial, r.boost) if r is not None and r.flying() else None
+        if lift is not None and lift != self.followed_flight:
+            self.followed_flight = lift
+            self.launch_tabs.setCurrentWidget(self.flight)
+        if self.flight.isVisible():
+            self.flight.refresh()
 
     def set_purpose(self, purpose: str) -> None:
         """"record", or without recording: "ignition" or "launch"."""
         if purpose == self.purpose:
             return
         self.purpose = purpose
+        if purpose == "launch" and not self.altus.running:
+            self.altus.start()                 # listens until the app is closed
         self.record = on = purpose == "record"
         self.b_instant.setVisible(not on)
         self.cd_buttons[self.cfg["safety"]["countdown_s"]].setChecked(True)   # never instant
@@ -1045,6 +1075,7 @@ class FiringPage(QtWidgets.QWidget):
             if self.purpose == "launch":
                 self.pad.refresh(self.cl)
                 self.map.show_position(current(self.cl))
+                self.update_rocket()
             else:
                 self.wind.refresh(self.cl)
         if not self.record:

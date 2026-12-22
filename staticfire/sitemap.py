@@ -741,6 +741,9 @@ class SiteMap(QtWidgets.QFrame):
         self.setMinimumSize(250, 180)
         self.marker = marker
         self.stand: tuple | None = None      # lat, lon
+        self.pad: tuple | None = None        # with a rocket as the marker: where it came from
+        self.trail: list = []
+        self.nothing = "The map shows here once the stand has a position"
         self.zoom = 15
         self.followed = True                 # the stand stays in the middle
         a = self.maps.areas
@@ -846,7 +849,7 @@ class SiteMap(QtWidgets.QFrame):
         p.setClipPath(clip)
         p.fillRect(self.rect(), QtGui.QColor(LOOK["land"][dark]))
         if self.center is None:
-            self._note(p, "The map shows here once the stand has a position")
+            self._note(p, self.nothing)
         else:
             self._draw(p, dark)
         p.setClipping(False)
@@ -885,9 +888,21 @@ class SiteMap(QtWidgets.QFrame):
                 dz = min(z, DATA_ZOOM)
                 parents.add((dz, x >> (z - dz), ty >> (z - dz)))
         self._names(p, parents, left, top, dark)
+        def spot(pos):
+            u, v = world(*pos)
+            return QtCore.QPointF(u * n * 256 - left, v * n * 256 - top)
+        if len(self.trail) > 1:
+            line = QtGui.QPolygonF([spot(x) for x in self.trail])
+            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            for color, width in (("#0b1220", 5), ("#ffb454", 2.5)):
+                p.setPen(QtGui.QPen(QtGui.QColor(color), width))
+                p.drawPolyline(line)
+        if self.pad:
+            p.setPen(QtGui.QPen(QtGui.QColor("white"), 2))
+            p.setBrush(QtGui.QColor("#2a62b8"))
+            p.drawEllipse(spot(self.pad), 5.5, 5.5)
         if self.stand and self.marker:
-            u, v = world(*self.stand)
-            at = QtCore.QPointF(u * n * 256 - left, v * n * 256 - top)
+            at = spot(self.stand)
             p.setPen(QtGui.QPen(QtGui.QColor("white"), 2.5))
             p.setBrush(QtGui.QColor("#e8590c"))
             p.drawEllipse(at, 7.5, 7.5)

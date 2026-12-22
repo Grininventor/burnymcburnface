@@ -456,3 +456,43 @@ def test_gps_panel_says_what_is_wrong(env):
                          ({**at, "pos": "GPS", "sats": 7}, "1.000000, -2.000000", "7 satellites")):
         g.show_position(w)
         assert g.pos.text() == pos and info in g.info.text(), w
+
+
+def test_rocket_telemetry_on_the_launch_page(env, monkeypatch):
+    from staticfire import altus
+    w, node, spin, boxes, tmp = env
+    w.altus.folder = tmp / "flights"
+    assert not w.altus.running and w.go("launch") and w.altus.running
+    f = w.fire
+    w.altus.folder = tmp / "flights"
+    assert spin(lambda: f.clock.text() == "SAFE") and not f.rocket_line.isVisible()
+    f.launch_tabs.setCurrentWidget(f.flight)
+    assert spin(lambda: "TeleDongle" in f.flight.note.text()) and not f.flight.body.isVisible()
+    f.launch_tabs.setCurrentIndex(0)
+    w.altus.start(sim=True, pace=20)
+    assert spin(f.rocket_line.isVisible)
+    # lift-off opens the Flight tab, once; ARM and ABORT stay beside it
+    assert spin(lambda: f.launch_tabs.currentWidget() is f.flight, 4)
+    assert f.b_abort.isVisible() and f.b_arm.isVisible()
+    f.launch_tabs.setCurrentIndex(0)
+    spin(lambda: False, 0.5)
+    assert f.launch_tabs.currentIndex() == 0
+    f.launch_tabs.setCurrentWidget(f.flight)
+    assert spin(lambda: f.flight.state.text() == "LANDED", 6)
+    assert "highest 634 m" in f.flight.cards["height"].peak.text()
+    assert f.flight.cards["accel"].peak.text() == "highest 8.7 g"
+    assert f.flight.cards["away"].peak.text().startswith("towards ENE")
+    assert f.flight.cells["main"].val.text() == "open (fired)"
+    f.flight.b_copy.click()
+    assert QtWidgets.QApplication.clipboard().text().startswith("28.573")
+    w.set_setting("units", "imperial")
+    assert spin(lambda: "ft" in f.flight.cards["height"].peak.text())
+    # an altimeter lying down is not ready: said on the Pad tab too
+    with w.altus.lock:
+        r = w.altus.rockets[9999]
+        r.new_flight()
+        r.state, r.now, r.last = altus.IDLE, {"rssi": -60, "battery": 3.5}, time.monotonic()
+    text, col = f.flight.line()
+    assert "not ready to fly" in text and "battery low" in text and col == "bad"
+    w.altus.stop()
+    assert list((tmp / "flights").glob("simflight_*.csv"))
