@@ -621,7 +621,7 @@ def main(argv=None, default_config: str | None = None) -> None:
     app = QtWidgets.QApplication(sys.argv)
     app.setWindowIcon(theme.app_icon())
     w = MainWindow(a.config, a.sim, a.connection, a.device)
-    w.show()
+    w.showMaximized()
     if a.analyse:
         w.show_run(a.analyse)
     else:
