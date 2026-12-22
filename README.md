@@ -92,7 +92,8 @@ Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE
   rise when there is no ignition signal to detect. Everything from arming is on disk until
   then, and it is all kept if the test is aborted, misfires or the computer crashes.
   Recordings started with the record button are never trimmed.
-- At the station, **FIRE** only works while SHIFT is held, so a stray click can't fire.
+- At the station, **FIRE** only works while SHIFT is held (SHIFT + click, or SHIFT + Space),
+  so a stray click or key can't fire.
 - **FIRE** must include a random key that came back in the ARM reply. A stale or
   duplicated packet, or a second station, can't fire the motor.
 - **The countdown runs on the stand**, so radio lag can't shift T-0. Choose 5 s (default)
@@ -516,8 +517,9 @@ Test procedure in the GUI:
      mass: it is subtracted.
 3. Connect the igniter and confirm continuity shows **OK**.
 4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
-5. Pick the **countdown** (5 or 10 s), then hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held,
-   and can't be pressed from the keyboard). Watch the countdown; **Esc / ABORT**
+5. Pick the **countdown** (5 or 10 s), then hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held),
+   or press **SHIFT + Space**. While you are typing in a text or number field, SHIFT + Space
+   only types. Watch the countdown; **Esc / ABORT**
    stops it.
    A voice calls out "Armed", the countdown ("Five … One"), "Ignition", "Abort" and
    "Test complete". Turn it off under **Settings → Voice**.
@@ -552,11 +554,14 @@ there is no thrust channel or `end_on_burnout = false`. All of these are under
 ### Ignition only
 
 Open **Ignition**, check the range, tick **Range is clear**, press **ARM**, then hold
-**SHIFT** and click **FIRE**. It is the same firing sequence as a recorded test, with the same
+**SHIFT** and click **FIRE**, or press **SHIFT + Space**. It is the same firing sequence as a recorded test, with the same
 checks at the stand: igniter continuity, the arm key code, the countdown on the stand, and
 automatic disarming if the radio link is lost. The differences:
 
 - No file is saved, and no test information is asked for.
+- The countdown can be set to **Instant**: FIRE then switches the igniter on at once, with no
+  time left to abort. It goes back to the normal countdown whenever you change page, and the
+  stand refuses it for a recorded test.
 - The stand is back to SAFE as soon as the igniter is off (`igniter.pulse_s`). That only means
   the *firing system* is safe: the page shows **FIRED** and how long ago, so you can wait
   before approaching.

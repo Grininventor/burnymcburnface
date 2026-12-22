@@ -184,6 +184,12 @@ class FiringPage(QtWidgets.QWidget):
             b.toggled.connect(lambda _: self.update_fire_button())
             cl_.addWidget(b)
             self.cd_buttons[n] = b
+        self.b_instant = QtWidgets.QRadioButton("Instant")     # ignition only
+        self.b_instant.setToolTip("No countdown: FIRE switches the igniter on at once")
+        self.b_instant.toggled.connect(lambda _: self.update_fire_button())
+        self.b_instant.hide()
+        cl_.addWidget(self.b_instant)
+        self.cd_buttons[0] = self.b_instant
         cl_.addStretch(1)
         sl.addWidget(self.cd_row)
         self.pb_row = QtWidgets.QWidget()
@@ -203,8 +209,8 @@ class FiringPage(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         self.b_arm = big_button("ARM", "#d68910")
         self.b_fire = big_button("FIRE", "#c0392b")
-        # FIRE is only clickable while SHIFT is held: no keyboard focus, so it
-        # can't be triggered with space/enter either
+        # FIRE only works while SHIFT is held, by mouse or with SHIFT + Space (see
+        # eventFilter). No keyboard focus: a plain space or enter can't trigger it
         self.b_fire.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         row.addWidget(self.b_arm)
         row.addWidget(self.b_fire)
@@ -390,6 +396,8 @@ class FiringPage(QtWidgets.QWidget):
             return
         self.record = on
         self.chk_clear.setChecked(False)
+        self.b_instant.setVisible(not on)
+        self.cd_buttons[self.cfg["safety"]["countdown_s"]].setChecked(True)   # never instant
         self.right.setCurrentIndex(0 if on else 1)
         for w in (self.info, self.sensor_box, self.vals, self.b_tare):
             if w is not None:
@@ -515,10 +523,28 @@ class FiringPage(QtWidgets.QWidget):
             if down != self.shift:
                 self.shift = down
                 self.update_fire_button()
+        elif t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
+                and ev.key() == QtCore.Qt.Key.Key_Space \
+                and ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier \
+                and self.space_fires():
+            if t == QtCore.QEvent.Type.KeyPress and not ev.isAutoRepeat():
+                self.shift = True
+                self.update_fire_button()
+                self.b_fire.click()        # does nothing unless FIRE is enabled
+            return True                    # not also a press on the button with the focus
         elif t == QtCore.QEvent.Type.ApplicationDeactivate and self.shift:
             self.shift = False             # released while another app had focus
             self.update_fire_button()
         return False
+
+    def space_fires(self) -> bool:
+        """SHIFT + Space is FIRE while armed, on this page, and not while typing text."""
+        app = QtWidgets.QApplication
+        return (self.isVisible() and self.state == "ARMED" and self.cl.arm_key is not None
+                and app.activeModalWidget() is None and app.activePopupWidget() is None
+                and app.activeWindow() is self.window()
+                and not isinstance(app.focusWidget(), (
+                    QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)))
 
     def countdown_choice(self) -> float:
         return next((n for n, b in self.cd_buttons.items() if b.isChecked()),
@@ -531,7 +557,7 @@ class FiringPage(QtWidgets.QWidget):
         for b in self.cd_buttons.values():
             b.setEnabled(st.get("state") not in ("COUNTDOWN", "FIRING", "POSTFIRE"))
         if ready and self.shift:
-            set_text(self.b_fire, f"FIRE  ({cd:g} s countdown)")
+            set_text(self.b_fire, f"FIRE  ({cd:g} s countdown)" if cd else "FIRE NOW")
             style_button(self.b_fire, "#e74c3c")
         elif ready:
             set_text(self.b_fire, "hold SHIFT to fire")
@@ -545,8 +571,12 @@ class FiringPage(QtWidgets.QWidget):
         if not self.shift_down():          # belt and braces: SHIFT must be held now
             self.say("FIRE ignored: hold SHIFT while clicking")
             return
+        if self._pending.get("fire"):      # a second press before the stand has answered
+            return
         cd = self.countdown_choice()
-        self.say(f"FIRE sent ({cd:g} s countdown)")
+        if not cd:
+            self.caller.reset()            # no countdown event will do it
+        self.say(f"FIRE sent ({cd:g} s countdown)" if cd else "FIRE sent (instant)")
         self.run_cmd("fire", lambda: self.cl.fire(cd))
 
     def do_abort(self):
@@ -594,6 +624,9 @@ class FiringPage(QtWidgets.QWidget):
             self.fired_at = time.monotonic()     # even if its event is lost
         elif self.state == "ARMED":
             self.fired_at = None
+            if prev != "ARMED" and isinstance(QtWidgets.QApplication.focusWidget(), (
+                    QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
+                self.setFocus()              # so that SHIFT + Space fires, not types
         if self.state == "COUNTDOWN" and prev != "COUNTDOWN" and self.caller.said:
             self.caller.reset()        # new countdown, even if its start event was lost
         if self.state == "COUNTDOWN" and "countdown" in st:
@@ -915,7 +948,10 @@ class FiringPage(QtWidgets.QWidget):
         elif state == "SAFE":
             sub = "Check that the range is clear, then press ARM."
         elif state == "ARMED":
-            sub = f"Hold SHIFT and click FIRE.   Auto-disarm in {st.get('arm_left', 0)} s"
+            cd = self.countdown_choice()
+            sub = (f"SHIFT + Space, or SHIFT + click on FIRE: "
+                   f"{f'{cd:g} s countdown' if cd else 'fires AT ONCE'}.\n"
+                   f"Auto-disarm in {st.get('arm_left', 0)} s")
         elif state == "COUNTDOWN":
             rem = self.caller.remaining(time.monotonic())
             rem = st.get("countdown", 0) if rem is None else rem

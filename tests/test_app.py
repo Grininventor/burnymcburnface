@@ -183,3 +183,77 @@ def test_settings_are_applied_and_remembered(env):
     assert gui.load_settings() == gui.SETTINGS
     s["theme"].setCurrentIndex(1)
     assert not gui.theme.is_dark()
+
+
+def space(w, shift=True, press=True):
+    """The key as the window gets it from the system."""
+    from PyQt6 import QtTest
+    K, M = QtCore.Qt.Key, QtCore.Qt.KeyboardModifier
+    f = QtTest.QTest.keyPress if press else QtTest.QTest.keyRelease
+    f(w.windowHandle(), K.Key_Space, M.ShiftModifier if shift else M.NoModifier)
+
+
+def test_shift_space_and_instant(env):
+    w, node, spin, boxes, _ = env
+    fired = []
+    do, node._do_cmd = node._do_cmd, lambda c, m: (fired.append(m) if c == "fire" else None,
+                                                  do(c, m))[1]
+    w.go("station")
+    w.activateWindow()
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok and QtWidgets.QApplication.activeWindow() is w)
+    assert not f.b_instant.isVisible() and f.countdown_choice() == 5
+    w.go("ignition")
+    assert f.b_instant.isVisible() and f.countdown_choice() == 5
+    f.b_instant.setChecked(True)
+    w.go("station")
+    assert f.countdown_choice() == 5                                # never on a recorded test
+    w.go("ignition")
+    assert f.countdown_choice() == 5
+    f.b_instant.setChecked(True)
+    space(w)                                                        # not armed: nothing
+    space(w, press=False)
+    f.shift = False
+    f.do_arm()
+    assert spin(lambda: f.state == "ARMED" and f.cl.arm_key is not None)
+    f.b_abort.setFocus()                                            # must not press ABORT
+    space(w, shift=False)
+    space(w, shift=False, press=False)
+    assert spin(lambda: node.state == "SAFE", 2) and not fired      # plain space is ABORT here
+    # ABORT is sent several times: arming before the last one is through is undone by it
+    assert spin(lambda: not f._pending["abort"] and f.state == "SAFE")
+    f.do_arm()
+    assert spin(lambda: f.state == "ARMED" and f.cl.arm_key is not None)
+    f.b_abort.setFocus()
+    spin(lambda: "AT ONCE" in f.big_sub.text())
+    t = time.monotonic()
+    space(w)
+    space(w)                                                        # pressed twice
+    space(w, press=False)
+    assert spin(lambda: node.state == "FIRING") and time.monotonic() - t < 0.5
+    assert spin(lambda: f.big.text() == "FIRED", 4) and not boxes
+    assert len(fired) == 1 and fired[0]["countdown"] == 0
+
+
+def test_shift_space_on_the_station_page_but_not_while_typing(env):
+    w, node, spin, boxes, _ = env
+    w.go("station")
+    w.activateWindow()
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok and QtWidgets.QApplication.activeWindow() is w)
+    f.info.type.setCurrentIndex(1)
+    f.info.name.setFocus()
+    f.do_arm()
+    assert spin(lambda: f.state == "ARMED" and f.cl.arm_key is not None)
+    assert not f.info.name.hasFocus()                               # freed for SHIFT + Space
+    f.info.name.setFocus()                                          # typing a name again
+    f.info.name.clear()
+    space(w)
+    space(w, press=False)
+    assert not spin(lambda: node.state != "ARMED", 0.6) and f.info.name.text() == " "
+    f.info.name.clearFocus()
+    space(w)
+    space(w, press=False)
+    assert spin(lambda: node.state == "COUNTDOWN", 2)
+    w.escape()
+    assert spin(lambda: node.state == "SAFE", 2)

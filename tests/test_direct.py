@@ -308,3 +308,33 @@ def test_ignition_only_disarms_on_link_loss_and_not_with_external_mode(tmp_path)
     finally:
         node.running = False
         th.join(5)
+
+
+def test_instant_firing_is_for_ignition_only(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    try:
+        key = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {}})["key"]     # recorded test
+        r = node.handle_cmd({"id": 2, "cmd": "fire", "key": key, "countdown": 0})
+        assert not r["ok"] and node.state == "ARMED" and not node.igniter.state
+        node.handle_cmd({"id": 3, "cmd": "abort"})
+        assert wait_for(lambda: "run_saved" in names(ev), 5)      # it records 1 s more
+        ev.clear()
+        key = node.handle_cmd({"id": 4, "cmd": "arm", "record": False})["key"]
+        for i, bad in enumerate((False, None, "0", -1, 0.5)):
+            assert not node.handle_cmd({"id": 10 + i, "cmd": "fire", "key": key,
+                                        "countdown": bad})["ok"] and node.state == "ARMED"
+        assert not node.handle_cmd({"id": 20, "cmd": "fire", "key": 1, "countdown": 0})["ok"]
+        r = node.handle_cmd({"id": 21, "cmd": "fire", "key": key, "countdown": 0})
+        assert r["ok"] and node.igniter.state and node.state == "FIRING"      # already on
+        assert node.handle_cmd({"id": 21, "cmd": "fire", "key": key, "countdown": 0}) is r
+        assert wait_for(lambda: node.state == "SAFE", 3) and not node.igniter.state
+        assert names(ev) == ["armed", "ignition", "igniter_off", "safe"]
+        # a check that fails at the last moment still stops it
+        node.continuity_ok = lambda: True
+        key = node.handle_cmd({"id": 30, "cmd": "arm", "record": False})["key"]
+        cfg["safety"]["link_timeout_s"] = -1
+        r = node.handle_cmd({"id": 31, "cmd": "fire", "key": key, "countdown": 0})
+        assert not r["ok"] and node.state == "SAFE" and not node.igniter.state
+    finally:
+        node.running = False
+        th.join(5)

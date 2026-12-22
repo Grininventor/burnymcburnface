@@ -18,7 +18,8 @@ Safety logic (all enforced HERE, on the stand, not on the station):
   stray/duplicated packet cannot fire.
 
 Ignition only (arm with record = false): the same sequence and the same checks, but
-nothing is recorded and it is back to SAFE as soon as the igniter is off.
+nothing is recorded and it is back to SAFE as soon as the igniter is off. Only here, FIRE
+may ask for a countdown of 0: the igniter is then on at once.
 
 External ignition mode (igniter.mode = "external"): a separate firing system
 fires the motor and this program never drives an output. It only records:
@@ -514,7 +515,11 @@ class StandNode:
                 if m.get("key") != self.arm_key:
                     return {"ok": False, "msg": "bad arm key"}
                 cd = m.get("countdown", s["countdown_s"])
-                if cd != s["countdown_s"] and cd not in s["countdown_options"]:
+                instant = type(cd) in (int, float) and cd == 0
+                if instant and not self.ign_only:
+                    return {"ok": False, "msg": "instant firing is not allowed for a recorded "
+                                                "test, it needs a countdown"}
+                if not instant and cd != s["countdown_s"] and cd not in s["countdown_options"]:
                     return {"ok": False, "msg": f"countdown {cd!r} s is not allowed by the "
                                                 f"stand's config ({s['countdown_options']})"}
                 cd = float(cd)
@@ -523,6 +528,11 @@ class StandNode:
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY - disarmed"}
                 self.state = COUNTDOWN
                 self.countdown_end = time.monotonic() + cd
+                if instant:
+                    self.tick()              # with its checks; doesn't wait for the radio
+                    if self.state != FIRING:
+                        return {"ok": False, "msg": f"not fired ({self.state})"}
+                    return {"ok": True, "msg": "igniter on"}
                 self.emit("countdown", seconds=cd)
                 return {"ok": True, "msg": f"countdown {cd:.0f} s"}
 
