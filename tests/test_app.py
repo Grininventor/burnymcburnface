@@ -98,11 +98,26 @@ def test_ignition_page_fires_and_records_nothing(env):
     files = [p.name for p in Path(node.cfg["recording"]["data_dir"]).glob("*")]
     assert len(files) == 1 and files[0].endswith("_fire.csv") and not boxes
     assert spin(lambda: "weather at firing: " in f.log.toPlainText(), 4)
-    assert f.weather.isVisible() and "m/s from" in f.weather.wind.text()
-    assert "hPa" in f.weather.air.text() and not f.weather.note.isVisible()
+    assert f.wind.isVisible() and f.wind.dir.text().startswith("From ") and not f.weather.isVisible()
+    assert "hPa" in f.wind.air.text() and not f.wind.note.isVisible()
+    # the weather page uses the same connection and leaves the ignition page as it was
+    assert spin(w.nav["weather"].isEnabled, 2)
+    w.nav["weather"].click()
+    p = w.weather_page
+    assert w.page == "weather" and p.isVisible() and w.fire is f and not f.record
+    assert spin(lambda: p.cards["wind"].unit.text() == "m/s" and len(p.c_speed.xData) > 3, 6)
+    assert p.last.isVisible() and files[0] in p.last.text()
+    w.set_setting("units", "imperial")
+    p.refresh()
+    assert p.cards["wind"].unit.text() == "mph" and p.cards["press"].unit.text() == "inHg"
+    w.set_setting("units", "metric")
+    f.cl.weather_rx -= 60                                          # old values are not shown
+    f.wind.refresh(f.cl)
+    assert f.wind.dir.text() == "No wind data" and not f.wind.note.isHidden()
     # the station page is the same connection
     assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
     w.nav["station"].click()
+    assert spin(lambda: f.weather.isVisible() and "m/s from" in f.weather.wind.text(), 3)
     assert w.fire is f and f.tabs.isVisible() and f.value_cards[0].isVisible() and f.b_rec.isVisible()
     # a finished run stays on the graphs, but its bar is not for the ignition page
     f.rec_t, f.rec_d = [[0.0, 0.1]], [[[0.0] * len(f.chans)] * 2]
@@ -368,3 +383,18 @@ def test_clock_impulse_and_test_data_added_later(env):
     assert spin(lambda: clock() == "T- 5.0", 1)
     f.cl.abort()
     assert spin(lambda: f.state == "SAFE") and f.t0 is None
+
+
+def test_weather_page_connects_by_itself_and_locks_while_armed(env):
+    w, node, spin, boxes, tmp = env
+    w.nav["weather"].click()
+    p = w.weather_page
+    assert w.page == "weather" and w.kind == "radio" and spin(p.body.isVisible)
+    assert spin(lambda: node.continuity_ok())
+    assert w.client.arm({})["ok"]
+    assert spin(lambda: w.page == "station") and not w.go("weather")      # ABORT is there
+    w.client.abort()
+    assert spin(lambda: not w.locked_pages()) and w.go("weather")
+    assert w.disconnect_stand() and w.page == "home"
+    w.show_page("weather")
+    assert not p.body.isVisible() and p.note.text() == "Not connected to the stand."

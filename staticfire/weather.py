@@ -3,7 +3,8 @@
 * BME280 on the Raspberry Pi's I2C pins: air pressure, temperature, humidity
 * wind = "dfrobot": DFRobot SEN0657 / SEN0658 on a USB-RS485 adapter (Modbus RTU):
   wind, temperature, humidity and pressure in one unit
-* wind = "nmea": any anemometer that sends NMEA 0183 MWV sentences on a serial port
+* wind = "nmea": any anemometer that sends NMEA 0183 MWV sentences on a serial port, such as
+  the home-made station in weather_station/ (its XDR sentences give the air values)
 * GPS: any USB receiver that sends NMEA 0183: position, altitude and exact time
 
 Each sensor has its own thread and reconnects by itself. The stand only ever picks up the
@@ -213,7 +214,16 @@ def parse_nmea(line: str) -> dict:
         kind = f[0][-3:]
         if kind == "MWV" and f[5] == "A":
             speed = float(f[3]) * {"M": 1.0, "K": 1 / 3.6, "N": 1852 / 3600}[f[4]]
-            return {"wind_ms": speed, "wind_deg": float(f[1]) % 360}
+            return {"wind_ms": speed, **({"wind_deg": float(f[1]) % 360} if f[1] else {})}
+        if kind == "XDR":
+            out = {}
+            for what, v, unit in zip(f[1::4], f[2::4], f[3::4]):
+                key, k = {("C", "C"): ("temp_c", 1), ("H", "P"): ("humidity_pct", 1),
+                          ("P", "B"): ("pressure_hpa", 1000),
+                          ("P", "P"): ("pressure_hpa", 0.01)}.get((what, unit), ("", 0))
+                if key and v:
+                    out.setdefault(key, float(v) * k)
+            return out
         if kind == "GGA" and int(f[6] or 0) > 0:
             out = {"lat": _degrees(f[2], f[3]), "lon": _degrees(f[4], f[5]),
                    "sats": int(f[7] or 0)}
@@ -343,14 +353,16 @@ class Weather:
     def put(self, source: str, d: dict, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         d = {k: v for k, v in d.items() if math.isfinite(v)}
+        if "wind_ms" in d:
+            d["wind_ms"] *= float(self.w["wind_factor"])
         if "wind_deg" in d:
             d["wind_deg"] = (d["wind_deg"] + float(self.w["wind_offset_deg"])) % 360
         with self.lock:
             self.errors.pop(source, None)
             v = self.vals.setdefault(source, {})
             v.update({k: (x, now) for k, x in d.items()})
-            if "wind_ms" in d and "wind_deg" in d:
-                self.wind.append((now, d["wind_ms"], d["wind_deg"]))
+            if "wind_ms" in d:
+                self.wind.append((now, d["wind_ms"], d.get("wind_deg")))
             while self.wind and now - self.wind[0][0] > WINDOW_S:
                 self.wind.popleft()
 
@@ -386,8 +398,8 @@ class Weather:
                 speeds = [x[1] for x in recent]
                 out["wind_avg_ms"] = round(sum(speeds) / len(speeds), 1)
                 out["wind_gust_ms"] = round(max(speeds), 1)
-                e = sum(s * math.sin(math.radians(a)) for _, s, a in recent)
-                n_ = sum(s * math.cos(math.radians(a)) for _, s, a in recent)
+                e = sum(s * math.sin(math.radians(a)) for _, s, a in recent if a is not None)
+                n_ = sum(s * math.cos(math.radians(a)) for _, s, a in recent if a is not None)
                 if math.hypot(e, n_) > 0.05 * sum(speeds) > 0:
                     out["wind_avg_deg"] = round(math.degrees(math.atan2(e, n_))) % 360
             for key in ("lat", "lon", "alt_m", "sats"):
@@ -404,6 +416,8 @@ class Weather:
             out["utc"] = round(utc, 1)
             out["clock"] = "GPS" if u else "computer"
             bad = sorted(self.errors)
+            if "wind_ms" in out and "wind_deg" not in out:
+                bad.append("wind direction")
         if bad:
             out["missing"] = ", ".join(bad)
         return out
@@ -416,12 +430,25 @@ def make_weather(cfg: dict, simulate: bool) -> Weather | None:
 
 # ------------------------------------------------------------------ texts and files
 
+def wind_factor() -> float:
+    """From m/s to the unit wind is shown in."""
+    return 2.2369363 if units.imperial() else 1.0
+
+
+def wind_value(ms: float) -> tuple[str, str]:
+    return f"{ms * wind_factor():.1f}", "mph" if units.imperial() else "m/s"
+
+
+def pressure_value(hpa: float) -> tuple[str, str]:
+    return (f"{hpa * 0.02952998:.2f}", "inHg") if units.imperial() else (f"{hpa:.1f}", "hPa")
+
+
 def _wind(ms: float) -> str:
-    return f"{ms * 2.2369363:.1f} mph" if units.imperial() else f"{ms:.1f} m/s"
+    return " ".join(wind_value(ms))
 
 
 def _pressure(hpa: float) -> str:
-    return f"{hpa * 0.02952998:.2f} inHg" if units.imperial() else f"{hpa:.1f} hPa"
+    return " ".join(pressure_value(hpa))
 
 
 def wind_text(w: dict) -> str:

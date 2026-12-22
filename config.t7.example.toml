@@ -216,9 +216,10 @@ sounds             = "both"   # "armed", "countdown" or "both"
 #   python -m staticfire.weather --config config.toml
 [weather]
 bme280          = false    # true: BME280 on the Raspberry Pi's I2C pins
-wind            = ""       # "dfrobot" (SEN0657 / SEN0658) or "nmea"; "" = none
+wind            = ""       # "dfrobot" (SEN0657 / SEN0658) or "nmea" (also the printed station)
 wind_port       = ""       # e.g. "/dev/serial/by-id/usb-..." on a Pi, "COM5" on Windows
 wind_baud       = 4800
+wind_factor     = 1.0      # multiplies the wind speed, from a calibration
 wind_offset_deg = 0        # added to the direction, if the sensor's mark can't point north
 gps_port        = ""       # USB GPS receiver
 gps_baud        = 9600

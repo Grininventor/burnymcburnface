@@ -63,6 +63,7 @@ DEFAULTS: dict = {
         "wind": "",               # "dfrobot" (SEN0657 / SEN0658) or "nmea"; "" = none
         "wind_port": "",
         "wind_baud": 4800,
+        "wind_factor": 1.0,       # multiplies the wind speed, from a calibration
         "wind_offset_deg": 0.0,   # added to the direction, if its mark can't point north
         "gps_port": "",
         "gps_baud": 9600,
@@ -175,6 +176,8 @@ def _check_weather(w: dict) -> None:
         raise ValueError("weather.wind needs wind_port, the serial port of the wind sensor")
     if w["wind"] and w["wind_port"] == w["gps_port"]:
         raise ValueError("weather.wind_port and gps_port are the same port")
+    if not 0.1 <= w["wind_factor"] <= 10:
+        raise ValueError("weather.wind_factor must be 0.1 to 10")
     p = w["position"]
     if p and not (isinstance(p, list) and len(p) in (2, 3)
                   and all(type(x) in (int, float) for x in p)

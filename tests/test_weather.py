@@ -281,3 +281,96 @@ def test_a_recorded_test_keeps_the_weather_and_uses_its_air_pressure(tmp_path):
         cl.stop()
         node.running = False
         th.join(4)
+
+
+# ------------------------------------------------------------------ home-made station
+
+@pytest.fixture
+def pico(monkeypatch):
+    """Its program, with MicroPython's clock (it wraps around) played by the test."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "pico_main", W.Path(__file__).parents[1] / "weather_station" / "main.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    M = 1 << 30
+
+    class Clock:
+        @staticmethod
+        def ticks_diff(a, b):
+            return (a - b + M // 2) % M - M // 2
+    m.time = Clock
+    m.WRAP = M
+    return m
+
+
+def test_pico_cup_wheel(pico):
+    c, now, out = pico.Cups(), pico.WRAP - 3_000_000, []       # it wraps during the test
+
+    def run(seconds, speed):
+        nonlocal now
+        step = int(1e6 * pico.METRES_PER_PULSE / speed) if speed else None
+        end, due, nxt = now + int(seconds * 1e6), now + 500_000, now + (step or 0)
+        while now < end:
+            now += 1000
+            if step and now >= nxt:
+                c.pulse(now % pico.WRAP)
+                c.pulse((now + 900) % pico.WRAP)               # a bounce
+                nxt += step
+            if now >= due:
+                out.append(c.speed())
+                due += 500_000
+        return out[-1]
+    assert run(5, 0) == 0
+    for v in (1.0, 5.0, 30.0):
+        assert run(6, v) == pytest.approx(v, rel=0.03)
+    assert run(4, 0) == 0
+    now += pico.WRAP - 4_000_000               # still for as long as the clock takes to wrap
+    out.clear()
+    run(6, 3.0)
+    assert max(out) < 3.2 and out[-1] == pytest.approx(3.0, rel=0.03)
+
+
+class PicoBus:
+    def __init__(self, raw=0, status=0x20):
+        self.chip, self.raw, self.status = Chip(), raw, status
+
+    def readfrom_mem(self, addr, reg, n):
+        if addr == 0x36:
+            return bytes([self.status, self.raw >> 8, self.raw & 255])
+        if addr == 0x76:
+            return self.chip.read(reg, n)
+        raise OSError
+
+    def writeto_mem(self, addr, reg, data):
+        self.chip.write(reg, data[0])
+
+
+def test_pico_vane_air_and_sentences(pico):
+    bus = PicoBus()
+    v = pico.Vane(bus)
+    for bus.raw in (4096 - 100, 100):                          # around north: not 180
+        v.sample()
+    a = v.angle()
+    assert min(a, 360 - a) < 0.01 and v.angle() is None
+    bus.raw = 1024
+    v.sample()
+    assert W.parse_nmea(pico.wind_line(v.angle(), 3.21)) == {"wind_ms": 3.21, "wind_deg": 90}
+    bus.status = 0                                             # the magnet is missing
+    v.sample()
+    assert W.parse_nmea(pico.wind_line(v.angle(), 3.0)) == {"wind_ms": 3.0}
+    # the same air values as from the stand's own BME280 code
+    want, got = W.BME280(bus.chip).measure(), W.parse_nmea(pico.air_line(*pico.find_air(bus).read()))
+    assert set(got) == set(want)
+    for k in want:
+        assert got[k] == pytest.approx(want[k], abs=0.06)
+    bus.chip = Chip(0x58)
+    assert set(W.parse_nmea(pico.air_line(*pico.find_air(bus).read()))) == {"temp_c", "pressure_hpa"}
+
+
+def test_speed_without_direction_and_calibration():
+    w = W.Weather(wcfg(wind_factor=1.5))
+    w.put("wind", {"wind_ms": 2.0}, now=10)
+    s = w.snapshot(now=10)
+    assert s["wind_ms"] == s["wind_gust_ms"] == s["wind_avg_ms"] == 3.0
+    assert "wind_avg_deg" not in s and s["missing"] == "wind direction"

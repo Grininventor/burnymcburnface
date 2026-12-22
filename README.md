@@ -39,6 +39,7 @@ and Cf for each run.
 | **Station** | records at the stand and fires the motor, over the radio |
 | **Ignition** | arms and fires over the radio, **no test data is recorded** |
 | **DAQ** | records from a T7 connected to this computer; no radio, no firing |
+| **Weather** | wind and air at the stand, live, with the last hour of wind |
 | **Analysis** | results, graphs and reports of recorded tests |
 | **Settings** | metric / imperial, light / dark, live graph colour, voice, start page |
 
@@ -347,14 +348,15 @@ uses 13 of the T7's 14 inputs, all at 1 kHz:
 Connected to the **stand computer**. Every time it fires, also in ignition only, the weather
 and location at that moment are saved on both computers as `run_…_fire.csv` (opens in
 Excel): time, temperature, humidity, air pressure, wind speed and direction, the average and
-strongest wind of the last minute, latitude, longitude and altitude. The station shows the
-weather live. In a recorded test it is also stored in the run file, and the analysis uses the
+strongest wind of the last minute, latitude, longitude and altitude. The **Weather** page
+shows it live, and the wind is on the **Ignition** page too. In a recorded test it is also stored in the run file, and the analysis uses the
 measured air pressure.
 
 | Sensor | Connection | Config (`[weather]`) |
 |---|---|---|
 | BME280: pressure, temperature, humidity | Pi pins 1 (3.3 V), 6 (GND), 3 (SDA), 5 (SCL), wires under 50 cm | `bme280 = true` |
 | DFRobot SEN0657 / SEN0658: ultrasonic wind, temperature, humidity, pressure | USB-RS485 adapter: yellow to A, blue to B. Brown to +10–30 V, black to GND | `wind = "dfrobot"`, `wind_port` |
+| **3D-printed station** (below) | one USB cable | `wind = "nmea"`, `wind_port` |
 | Any anemometer sending NMEA 0183 `MWV` | serial or USB-RS485 adapter | `wind = "nmea"`, `wind_port`, `wind_baud` |
 | USB GPS receiver sending NMEA 0183 | USB | `gps_port` |
 
@@ -378,6 +380,38 @@ measured air pressure.
 - The sensors never block or delay a firing. A missing one is shown at the station. The wind
   is **not** checked against any limit: whether it is safe to launch is your decision.
 - The location is in the `_fire.csv`, the run file and CSV exports of it, not in the reports.
+
+#### 3D-printed station
+`weather_station/main.py` turns a Raspberry Pi Pico into a wind and weather sensor that the
+stand reads over one USB cable (5 m at most without a hub). It has not been tried on real
+hardware yet.
+
+| Part | For |
+|---|---|
+| Raspberry Pi Pico | reads the sensors, powered by the USB cable |
+| AS5600 board and a **diametrically** magnetised disc magnet | wind vane: magnet on the end of its axle, 0.5–3 mm from the chip |
+| Hall sensor or reed switch, 2 small magnets | cup wheel: two pulses per turn |
+| BME280 | air; in a white, louvred housing, out of the sun |
+| 2–4 small ball bearings | both axles must turn very freely |
+
+Printable designs with these sensors: [3D-PAWS](https://3dpaws.comet.ucar.edu/building-3d-paws/building-the-core-instruments/wind-vane)
+and [Weather Station One](https://www.printables.com/model/61764-weather-station-one-part-5-the-wind-vane-and-anemo).
+
+1. Wire it as shown at the top of `weather_station/main.py`. Set `MAGNETS` and
+   `CUP_RADIUS_MM` there to match the cup wheel.
+2. Install MicroPython on the Pico, then copy the file to it as `main.py` (for example with
+   Thonny). Its light blinks when it runs.
+3. In the stand's config: `wind = "nmea"`, and `wind_port` from `/dev/serial/by-id/`.
+4. Check with `python -m staticfire.weather --config config.toml` (stand program stopped).
+5. **Direction:** hold the vane so that it points at the station's north mark, and note the
+   direction shown. `wind_offset_deg` is 360 minus that. If turning it clockwise makes the
+   number go down, connect DIR of the AS5600 to 3.3 V instead of GND, then do this again.
+6. **Speed:** the calculated speed can easily be 20–30 % off until it is calibrated. On a calm
+   day, hold it well above a car's roof at a steady 30–40 km/h, in both directions, with a
+   passenger reading it. `wind_factor` = real speed / speed shown (average of both directions).
+
+A stuck or disconnected cup wheel looks the same as no wind. Give it a spin before each session.
+
 - The simulator makes up some weather (`simulate = false` turns it off).
 
 ### Radio link
@@ -773,6 +807,8 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/weather_page.py` | the Weather page and the wind compass |
+| `weather_station/main.py` | MicroPython program for the 3D-printed weather station |
 | `staticfire/weather.py` | weather sensors and GPS at the stand, the file saved when it fires, and a program to check them |
 | `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
 | `staticfire/prefs.py` | choices remembered on this computer (voice, graph colours) |

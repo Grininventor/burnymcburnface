@@ -3,6 +3,7 @@
     Home       choose what to do
     Station    recording and ignition over the radio
     Ignition   ignition only over the radio, no test data is recorded
+    Weather    wind and air at the stand, live
     DAQ        a T7 connected to this computer, recording only, no radio
     Analysis, Settings
 
@@ -25,11 +26,12 @@ from .station import AnalysisTab, Bridge, FiringPage
 from .station_client import StationClient
 from .testinfo import UnitSpin
 from .voice import Voice, VoiceDialog
+from .weather_page import WeatherPage
 
 log = logging.getLogger("app")
 
 PAGES = [("home", "Home"), ("station", "Station"), ("ignition", "Ignition"),
-         ("daq", "DAQ"), ("analysis", "Analysis"), ("settings", "Settings")]
+         ("daq", "DAQ"), ("weather", "Weather"), ("analysis", "Analysis"), ("settings", "Settings")]
 FIRING_PAGES = ("station", "ignition", "daq")
 CARDS = [
     ("station", "Station", "Record thrust and pressure at the stand and fire the motor, "
@@ -249,7 +251,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.home = HomePage(self)
         self.analysis = AnalysisTab(self.cfg)
         self.settings_page = SettingsPage(self)
-        for w in (self.home, self.analysis, self.settings_page):
+        self.weather_page = WeatherPage()
+        for w in (self.home, self.analysis, self.settings_page, self.weather_page):
             self.stack.addWidget(w)
         self.page = ""
         self.show_page("home")
@@ -306,8 +309,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _go(self, key: str, sim: bool) -> bool:
         if key in self.locked_pages():
             return False
-        if key not in FIRING_PAGES:
-            self.show_page(key)
+        if key not in FIRING_PAGES and not (key == "weather" and not self.kind):
+            self.show_page(key)            # Weather uses the connection that is open
             return True
         kind = "daq" if key == "daq" else "radio"
         if self.kind != kind or (sim and not self.node.simulate):
@@ -323,14 +326,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.show_page("home")
                 self.connect_failed(kind, err)
                 return False
-        self.fire.set_record(key != "ignition")
+        if key != "weather":
+            self.fire.set_record(key != "ignition")
         self.show_page(key)
         return True
 
     def show_page(self, key: str) -> None:
         self.page = key
         self.stack.setCurrentWidget({"home": self.home, "analysis": self.analysis,
-                                     "settings": self.settings_page}.get(key, self.fire))
+                                     "settings": self.settings_page,
+                                     "weather": self.weather_page}.get(key, self.fire))
         self.stack.setFocus()                # not on the first button or card
         self.setWindowTitle("Static Fire: " + (dict(PAGES)[key] if key != "daq" else
                             "T7 on this computer, recording only"
@@ -420,6 +425,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.fire = FiringPage(cfg, client, bridge, self)
         self.fire.set_graph_colours(self.settings["live"] == "white")
         self.stack.addWidget(self.fire)
+        self.weather_page.set_client(client)
         client.start()
 
     def connect_failed(self, kind: str, err: str) -> None:
@@ -455,7 +461,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.node is not None:
             self.node.running = False        # saves a recording in progress, closes the T7
             self.node_thread.join(30)
-        if self.page in FIRING_PAGES:
+        self.weather_page.set_client(None)
+        if self.page in FIRING_PAGES or self.page == "weather":
             self.show_page("home")
         self.stack.removeWidget(self.fire)
         self.fire.deleteLater()

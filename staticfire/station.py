@@ -28,6 +28,7 @@ from .testinfo import TestInfoForm, spin
 from . import prefs, theme, units
 from .voice import CountdownCaller
 from .weather import air_text, wind_text
+from .weather_page import WindStrip
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -422,6 +423,8 @@ class FiringPage(QtWidgets.QWidget):
             x.setWordWrap(True)
             lay.addWidget(x)
         lay.addStretch(3)
+        self.wind = WindStrip()
+        lay.addWidget(self.wind)
         self.big_note.setAlignment(center)
         lay.addWidget(self.big_note)
         return w
@@ -1005,7 +1008,11 @@ class FiringPage(QtWidgets.QWidget):
             if card.isVisible():
                 card.show_values(vals, self.peaks, problem)
         self.monitor.refresh(self.cl)
-        self.weather.refresh(self.cl)
+        if self.record:
+            self.weather.refresh(self.cl)
+        else:                              # it is in large type beside it
+            self.weather.hide()
+            self.wind.refresh(self.cl)
         if not self.record:
             self.update_ignition_panel(state, st, col)
 

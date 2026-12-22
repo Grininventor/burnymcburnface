@@ -13,6 +13,7 @@ import random
 import threading
 import time
 import zlib
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
@@ -47,6 +48,8 @@ class StationClient:
         self.weather: dict = {}             # latest from the stand; {} = it has no sensors
         self.on_fired: list[Callable[[dict, Path], None]] = []
         self.weather_rx = 0.0
+        self.weather_hist: deque = deque(maxlen=3600)      # (when, m/s, degrees), about 1 h
+        self.last_fired: dict | None = None
         self._fired_done: set[tuple] = set()
         self._fired_seen: tuple = (None, 0.0)
         self._fired_lock = threading.Lock()
@@ -222,6 +225,9 @@ class StationClient:
             if "wx" in self.status:
                 self.weather = self.status["wx"]
                 self.weather_rx = time.monotonic()
+                self.weather_hist.append((self.weather_rx,
+                                          self.weather.get("wind_ms", float("nan")),
+                                          self.weather.get("wind_deg", float("nan"))))
                 self._fetch_fired(tuple(self.weather.get("fired", ())))
             if self.status.get("state") == "SAFE":
                 self.arm_key = None
@@ -265,6 +271,7 @@ class StationClient:
                 return
             path = save_fire_file(self.data_dir, d)
             self._fired_done.add(key)
+            self.last_fired = d
         for cb in self.on_fired:
             cb(d, path)
 

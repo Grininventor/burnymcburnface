@@ -392,7 +392,8 @@ class StandNode:
             self._next_wx = now + 1.0
             s = self.weather.snapshot()
             st["wx"] = {k: s[k] for k in ("temp_c", "humidity_pct", "pressure_hpa", "wind_ms",
-                                          "wind_deg", "wind_gust_ms", "missing") if k in s}
+                                          "wind_deg", "wind_gust_ms", "wind_avg_ms", "wind_avg_deg",
+                                          "lat", "lon", "alt_m", "missing") if k in s}
             st["wx"]["pos"] = s.get("position", "")
             if self.fired:
                 st["wx"]["fired"] = [self.fired["file"], self.fired["utc"]]
