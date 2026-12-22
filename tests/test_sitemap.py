@@ -234,3 +234,19 @@ def test_settings_panel(m):
     assert m.spin(lambda: m.job is None) and "1 saved area" in o.info.text()
     assert o.b_delete.isEnabled() and not o.bar.isVisible()
     o.close()
+
+
+def test_every_photo_service_is_asked_for_the_right_place(m):
+    """The towns are in one of the first services tried, and the box of a WMS is the tile's."""
+    m.server = lambda url, done: None
+    for lat, lon, want in ((52.09, 5.12, "pdok"), (51.05, 3.72, "vlaanderen"), (50.23, 5.34, "wallonie"),
+                           (50.94, 6.96, "nrw"), (48.14, 11.57, "bayern"), (52.6, 9.0, "niedersachsen"),
+                           (52.4, 13.06, "geobasis-bb"), (48.4, 9.0, "lgl-bw"), (50.6, 9.0, "hessen"),
+                           (49.8, 7.3, "rlp"), (51.0, 13.7, "sachsen.de"), (50.9, 11.2, "geoportal-th"),
+                           (54.3, 9.6, "gdi-sh"), (53.8, 12.5, "geodaten-mv"), (48.85, 2.35, "geopf"),
+                           (46.95, 7.45, "admin.ch"), (35.0, -117.8, "nationalmap")):
+        assert any(want in u for u, _, _ in m.sources(lat, lon)[:2]), want
+    assert not m.sources(40.4, -3.7)
+    url = sm.photo_url("https://a/?b={bbox}", 1, 1, 0)
+    assert url == "https://a/?b=0.000,0.000,20037508.343,20037508.343"
+    assert m.set_own("https://photos.example/wms?BBOX={bbox}", "") == ""

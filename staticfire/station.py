@@ -154,7 +154,7 @@ class FiringPage(QtWidgets.QWidget):
         # ---- controls
         self.b_tare = QtWidgets.QPushButton("Tare sensors")
         bottom.addWidget(self.b_tare)
-        self.b_rec = big_button("● START RECORDING", "#34495e", 52)
+        self.b_rec = big_button("● START RECORDING", "#2a4170", 52)
         bottom.addWidget(self.b_rec)
 
         sbox = QtWidgets.QGroupBox("Firing")
@@ -217,8 +217,8 @@ class FiringPage(QtWidgets.QWidget):
         row.addWidget(self.b_arm)
         row.addWidget(self.b_fire)
         sl.addLayout(row)
-        self.b_abort = big_button("ABORT / DISARM   [Esc]", "#17202a", 64)
-        style_button(self.b_abort, "#17202a", border="2px solid #8a93a0")
+        self.b_abort = big_button("ABORT / DISARM   [Esc]", "#0b1220", 64)
+        style_button(self.b_abort, "#0b1220", border="2px solid #9ba9c2")
         sl.addWidget(self.b_abort)
         self.ext_note = QtWidgets.QLabel()
         self.ext_note.setWordWrap(True)
@@ -249,11 +249,9 @@ class FiringPage(QtWidgets.QWidget):
         self.freeze_bar.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         fb = QtWidgets.QHBoxLayout(self.freeze_bar)
         fb.setContentsMargins(8, 4, 8, 4)
-        self.freeze_bar.setStyleSheet("background:#fdebd0;border-radius:6px")
+        self.freeze_bar.setObjectName("freeze")
         self.freeze_lbl = QtWidgets.QLabel()
-        self.freeze_lbl.setStyleSheet("font-weight:bold;color:#6e2c00")
         self.b_live = QtWidgets.QPushButton("▶ Back to live view")
-        self.b_live.setStyleSheet("background:white;color:#6e2c00;padding:4px 10px")
         fb.addWidget(self.freeze_lbl, 1)
         fb.addWidget(self.b_live)
         self.freeze_bar.hide()
@@ -992,7 +990,7 @@ class FiringPage(QtWidgets.QWidget):
             style_button(self.b_rec, "#e74c3c", disabled_color="#c0392b")
         else:
             set_text(self.b_rec, "● START RECORDING")
-            style_button(self.b_rec, "#34495e")
+            style_button(self.b_rec, "#2a4170")
         self.b_rec.setEnabled(safe or (link and bool(rec) and state == "POSTFIRE"))
 
         # ---- ARM, or START TEST / STOP RECORDING toggle (external mode)
@@ -1124,6 +1122,8 @@ class FiringPage(QtWidgets.QWidget):
             col = theme.c("bad" if big == "CANNOT FIRE" else "ok" if ago is None else "warn")
         elif state == "NO LINK":
             col = theme.c("muted")
+        elif theme.is_dark():                # the state colours are backgrounds: too dark as text
+            col = {"COUNTDOWN": "#ff7a3d", "FIRING": theme.c("bad")}.get(state, col)
         launch = self.purpose == "launch"
         a, b = (self.clock, self.clock_sub) if launch else (self.big, self.big_sub)
         set_text(a, big)
@@ -1179,7 +1179,7 @@ class AnalysisTab(QtWidgets.QWidget):
                      ("Thrust channel", self.thrust_ch), ("Pressure channel", self.press_ch)]:
             form.addRow(k, w)
         left.addWidget(obox)
-        b_an = big_button("Analyse", "#1f618d", 40)
+        b_an = big_button("Analyse", "#d9480f", 40)
         b_an.clicked.connect(self.analyse)
         left.addWidget(b_an)
         self.table = QtWidgets.QTableWidget(0, 2)
@@ -1188,7 +1188,7 @@ class AnalysisTab(QtWidgets.QWidget):
         self.table.verticalHeader().hide()
         self.table.setMinimumHeight(260)
         left.addWidget(self.table, 1)
-        self.b_sum = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#117a65", 40)
+        self.b_sum = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#2a4170", 40)
         self.b_sum.clicked.connect(self.save_summary)
         left.addWidget(self.b_sum)
         row = QtWidgets.QHBoxLayout()
@@ -1217,7 +1217,7 @@ class AnalysisTab(QtWidgets.QWidget):
         self.plots.addTab(self.view, "Thrust and pressure")
         self.plots.addTab(self.view_br, "Burn rate")
         self.plots.setTabVisible(1, False)
-        self.chk_black = QtWidgets.QCheckBox("Black background")
+        self.chk_black = QtWidgets.QCheckBox("Dark background")
         self.chk_black.setToolTip("On screen only: saved reports stay white, for printing")
         self.chk_black.setChecked(prefs.load("graphs").get("black") is True)
         self.chk_black.toggled.connect(self.set_black)
@@ -1395,7 +1395,7 @@ class CombineDialog(QtWidgets.QDialog):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(QtCore.Qt.TextFormat.RichText)
         left.addWidget(self.summary)
-        self.b_save = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#117a65", 40)
+        self.b_save = big_button("Save summary…  (PDF, LaTeX or Markdown)", "#2a4170", 40)
         left.addWidget(self.b_save)
 
         right = QtWidgets.QVBoxLayout()

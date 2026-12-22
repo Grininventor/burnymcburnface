@@ -423,7 +423,9 @@ use the wheel to zoom.
   without internet. As an example, 5 km around the centre of Bern is 8 MB. A download can be
   50 MB at most (the limit of OpenFreeMap, which provides the map).
 - **Satellite** shows aerial photos while there is internet, and the map where there are none.
-  Included: USA (USGS), France (IGN) and Switzerland (swisstopo). For other places you can enter
+  Included: USA, France, Belgium, the
+  Netherlands, Switzerland and Germany (not Saxony-Anhalt, Hamburg, Bremen and Saarland), from
+  their public services. For other places you can enter
   the address of another photo service. The photos are not live and can be some years old.
 - The map services receive the area you look at. While the stand is armed nothing is loaded.
 
@@ -771,7 +773,7 @@ The graphs of the Analysis page are interactive:
 
 Analysing the same run again keeps the zoom.
 
-**Black background** above the graphs switches them between black and white on screen (the
+**Dark background** above the graphs switches them between dark and white on screen (the
 choice is remembered). Saved reports are always white, for printing.
 
 **Save summary…** on the Analysis page writes the test data, the results and the plots as:

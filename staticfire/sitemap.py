@@ -42,6 +42,18 @@ _IGN = ("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
         "&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}")
 _USGS = ("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/"
          "tile/{z}/{y}/{x}")
+
+
+def _wms(base: str, layer: str) -> str:
+    return (f"{base}SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES=&CRS=EPSG:3857"
+            "&BBOX={bbox}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg")
+
+
+_FLANDERS = ("https://geo.api.vlaanderen.be/OMWRGBMRVL/wmts?SERVICE=WMTS&REQUEST=GetTile"
+             "&VERSION=1.0.0&LAYER=omwrgbmrvl&STYLE=&FORMAT=image/png&TILEMATRIXSET=GoogleMapsVL"
+             "&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}")
+_WALLONIA = ("https://geoservices.wallonie.be/arcgis/rest/services/IMAGERIE/ORTHO_LAST/MapServer/"
+             "export?bbox={bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image")
 # url, credit, most detailed zoom, areas (south, west, north, east)
 PHOTOS = [
     ("https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/"
@@ -49,6 +61,33 @@ PHOTOS = [
     (_IGN, "© IGN", 18, [(41.3, -5.3, 51.15, 9.65)]),
     (_USGS, "USGS The National Map", 16, [(24.4, -125.0, 49.4, -66.9), (18.8, -160.6, 22.3, -154.7),
                                           (51.0, -170.0, 71.5, -130.0), (17.8, -67.4, 18.6, -65.1)]),
+    ("https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}"
+     ".jpeg", "PDOK / Beeldmateriaal.nl, CC BY 4.0", 18, [(50.7, 3.3, 53.6, 7.25)]),
+    (_FLANDERS, "Bron: Luchtopnamen Digitaal Vlaanderen", 18, [(50.67, 2.53, 51.52, 5.93)]),
+    (_WALLONIA, "Service public de Wallonie (SPW), CC BY 4.0", 18, [(49.45, 2.8, 50.85, 6.45)]),
+    # Germany: every state has its own (none for Saxony-Anhalt: no licence is stated)
+    (_wms("https://www.wms.nrw.de/geobasis/wms_nw_dop?", "nw_dop_rgb"),
+     "Geobasis NRW", 18, [(50.3, 5.8, 52.6, 9.5)]),
+    (_wms("https://geoservices.bayern.de/od/wms/dop/v1/dop20?", "by_dop20c"),
+     "Bayerische Vermessungsverwaltung, CC BY 4.0", 18, [(47.2, 8.9, 50.6, 13.9)]),
+    (_wms("https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?", "ni_dop20"),
+     "LGLN, CC BY 4.0", 18, [(51.25, 6.3, 54.0, 11.65)]),
+    (_wms("https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?", "bebb_dop20c"),
+     "© GeoBasis-DE/LGB, Geoportal Berlin, dl-de/by-2-0", 18, [(51.3, 11.2, 53.6, 14.8)]),
+    (_wms("https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?",
+          "IMAGES_DOP_20_RGB"), "LGL-BW, dl-de/by-2-0", 18, [(47.5, 7.5, 49.85, 10.5)]),
+    (_wms("https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?",
+          "he_dop20_rgb"), "© HVBG", 18, [(49.35, 7.75, 51.7, 10.25)]),
+    (_wms("https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?", "rp_dop20"),
+     "© GeoBasis-DE / LVermGeoRP, dl-de/by-2-0", 18, [(48.95, 6.05, 51.0, 8.55)]),
+    (_wms("https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest?", "sn_dop_020"),
+     "© GeoSN", 18, [(50.15, 11.85, 51.7, 15.1)]),
+    (_wms("https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP?", "th_dop"),
+     "© GDI-Th, CC BY 4.0", 18, [(50.2, 9.85, 51.7, 12.7)]),
+    (_wms("https://dienste.gdi-sh.de/WMS_SH_DOP20col_OpenGBD?", "sh_dop20_rgb"),
+     "© GeoBasis-DE/LVermGeo SH, CC BY 4.0", 18, [(53.35, 7.8, 55.1, 11.35)]),
+    (_wms("https://www.geodaten-mv.de/dienste/adv_dop?", "mv_dop"),
+     "© GeoBasis-DE/M-V, CC BY 4.0", 18, [(53.1, 10.55, 54.75, 14.45)]),
 ]
 
 
@@ -240,17 +279,17 @@ def parse_tile(data: bytes, z: int, x: int, y: int) -> dict:
 
 
 LOOK = {                                     # light, dark
-    "land": ("#f2efe9", "#15181b"), "wood": ("#cfe3c0", "#18261b"),
-    "grass": ("#e0ecd0", "#1a231b"), "wetland": ("#d5e6dc", "#17252a"),
-    "farmland": ("#f0ebd8", "#1c1d18"), "sand": ("#f3e9c6", "#2a271c"),
-    "ice": ("#ffffff", "#2a3036"), "rock": ("#e3e0da", "#212325"),
-    "town": ("#e6e2dc", "#1f2225"), "water": ("#a9cfe8", "#17384f"),
-    "airfield": ("#dcdbe6", "#262835"), "runway": ("#b3b1c4", "#4a4d63"),
-    "building": ("#d3cbc0", "#33373c"), "border": ("#9a86a8", "#75658a"),
-    "motorway": ("#e8925c", "#b0703c"), "main": ("#eebf62", "#8d7440"),
-    "street": ("#ffffff", "#4a4f55"), "track": ("#b59b78", "#6d6353"),
-    "rail": ("#9d9d9d", "#5e636a"), "casing": ("#b8b1a6", "#0c0e10"),
-    "text": ("#26313b", "#e8ebee"), "halo": ("#ffffff", "#0b0d0f"),
+    "land": ("#f2efe9", "#141d30"), "wood": ("#cfe3c0", "#16302b"),
+    "grass": ("#e0ecd0", "#17292d"), "wetland": ("#d5e6dc", "#173039"),
+    "farmland": ("#f0ebd8", "#1b2432"), "sand": ("#f3e9c6", "#2b2d35"),
+    "ice": ("#ffffff", "#2b3a55"), "rock": ("#e3e0da", "#202a3d"),
+    "town": ("#e6e2dc", "#1b2742"), "water": ("#a9cfe8", "#1d4a72"),
+    "airfield": ("#dcdbe6", "#243254"), "runway": ("#b3b1c4", "#4b5d8c"),
+    "building": ("#d3cbc0", "#2d3c5e"), "border": ("#9a86a8", "#8573a5"),
+    "motorway": ("#e8925c", "#c4683a"), "main": ("#eebf62", "#96793f"),
+    "street": ("#ffffff", "#4b5b7e"), "track": ("#b59b78", "#6d6a66"),
+    "rail": ("#9d9d9d", "#5e6c8a"), "casing": ("#b8b1a6", "#0b1220"),
+    "text": ("#26313b", "#ecf1fd"), "halo": ("#ffffff", "#0b1220"),
 }
 ROADS = {"motorway": ("motorway", 3.2), "trunk": ("motorway", 2.8), "primary": ("main", 2.6),
          "secondary": ("main", 2.1), "tertiary": ("street", 1.9), "minor": ("street", 1.4),
@@ -383,8 +422,9 @@ class Maps(QtCore.QObject):
     def set_own(self, url: str, credit: str) -> str:
         """The user's own source of photos. Returns what is wrong with it, or ""."""
         url = url.strip()
-        if url and not (url.startswith("https://") and all(k in url for k in ("{z}", "{x}", "{y}"))):
-            return "The address must start with https:// and contain {z}, {x} and {y}."
+        if url and not (url.startswith("https://") and (
+                "{bbox}" in url or all(k in url for k in ("{z}", "{x}", "{y}")))):
+            return "The address must start with https:// and contain {z}, {x} and {y}, or {bbox}."
         self.own_url, self.own_credit = url, credit.strip()
         self.photos.clear()
         self.bad.clear()
@@ -537,8 +577,14 @@ class Maps(QtCore.QObject):
     # -------------------------------------------------------------- photos
     def sources(self, lat: float, lon: float) -> list:
         out = [(self.own_url, self.own_credit, ZOOMS[1])] if self.own_url else []
-        return out + [(u, c, top) for u, c, top, boxes in PHOTOS
-                      if any(s <= lat <= n and w <= lon <= e for s, w, n, e in boxes)]
+        near = []
+        for url, credit, top, boxes in PHOTOS:
+            for s, w, n, e in boxes:
+                if s <= lat <= n and w <= lon <= e:
+                    # the boxes overlap: first where this place is well inside
+                    near.append((max(abs(2 * lat - s - n) / (n - s), abs(2 * lon - w - e) / (e - w)),
+                                 url, credit, top))
+        return out + [x[1:] for x in sorted(near)]
 
     def photo(self, z: int, x: int, y: int):
         """(image, part of it to show, credit); None: on its way; False: none here."""
@@ -558,15 +604,14 @@ class Maps(QtCore.QObject):
                 return img, part, credit
             if self.paused or not self.online():
                 return False
-            self._ask(key, url.replace("{z}", str(t[0])).replace("{x}", str(t[1]))
-                      .replace("{y}", str(t[2])), self._got_photo)
+            self._ask(key, photo_url(url, *t), self._got_photo)
             return None
         return False
 
     def _got_photo(self, key, data, problem) -> None:
         if data is not None or not problem:
             img = QtGui.QImage.fromData(data or b"")
-            if img.isNull() or _one_colour(img):         # outside the area it covers
+            if img.isNull() or _blank(img):         # outside the area it covers
                 self.bad.add(key)
             else:
                 self.photos.put(key, img)
@@ -659,9 +704,20 @@ class Maps(QtCore.QObject):
         self._finish("The saved maps are deleted.")
 
 
-def _one_colour(img: QtGui.QImage) -> bool:
-    s = img.scaled(8, 8)
-    return len({s.pixel(x, y) for x in range(8) for y in range(8)}) == 1
+def photo_url(url: str, z: int, x: int, y: int) -> str:
+    half = 20037508.342789244
+    size = 2 * half / 2 ** z
+    box = (x * size - half, half - (y + 1) * size, (x + 1) * size - half, half - y * size)
+    return (url.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
+            .replace("{bbox}", ",".join(f"{v:.3f}" for v in box)))
+
+
+def _blank(img: QtGui.QImage) -> bool:
+    """One colour, or partly white: over the border of the area a service covers."""
+    s = img.scaled(8, 8, transformMode=QtCore.Qt.TransformationMode.SmoothTransformation)
+    px = [s.pixelColor(x, y) for x in range(8) for y in range(8)]
+    return len({c.name() for c in px}) == 1 or \
+        sum(min(c.red(), c.green(), c.blue()) >= 253 or c.alpha() < 9 for c in px) >= 6
 
 
 _maps: Maps | None = None
@@ -968,8 +1024,8 @@ class OfflineMaps(QtWidgets.QWidget):
         lay.addWidget(self.bar)
         lay.addWidget(self.info)
         more = QtWidgets.QLabel(
-            "Aerial photos show only with internet, and are included for the USA, France and "
-            "Switzerland. For other places, enter the address of a photo service that allows "
+            "Aerial photos show only with internet, and are included for the USA, France, Belgium, "
+            "the Netherlands, Switzerland and most of Germany. For other places, enter the address of a photo service that allows "
             "it, with {z}, {x} and {y}:")
         more.setWordWrap(True)
         more.setObjectName("muted")

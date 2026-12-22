@@ -9,11 +9,12 @@ LIGHT = {"bg": "#f3f5f8", "card": "#ffffff", "line": "#dbe1e8", "text": "#1c2733
          "muted": "#66727f", "hover": "#e9eef4", "field": "#ffffff", "accent": "#e8590c",
          "ok": "#1e8449", "bad": "#c0392b", "warn": "#a84300",
          # the side menu is dark in both
-         "nav": "#111a24", "nav_line": "#111a24", "nav_hover": "#1e2a38", "nav_on": "#2a3a4d"}
-DARK = {"bg": "#050607", "card": "#0d0f11", "line": "#2c3035", "text": "#f1f3f5",
-        "muted": "#949ba3", "hover": "#1c1f23", "field": "#0a0b0d", "accent": "#ff7a2f",
-        "ok": "#5fd39a", "bad": "#ff7466", "warn": "#ffab5e",
-        "nav": "#050607", "nav_line": "#2c3035", "nav_hover": "#16181b", "nav_on": "#2b2e32"}
+         "nav": "#16243d", "nav_line": "#16243d", "nav_hover": "#1c2d4d", "nav_on": "#22355a"}
+DARK = {"bg": "#0b1220", "card": "#14203a", "line": "#2b3956", "text": "#ecf1fd",
+        "muted": "#9ba9c2", "hover": "#1d2c4c", "field": "#0f192e", "accent": "#f2561b",
+        "ok": "#5fd39a", "bad": "#ff7466", "warn": "#ffb454",
+        "nav": "#16243d", "nav_line": "#313f58", "nav_hover": "#1c2d4d", "nav_on": "#22355a"}
+GRAPH = {"bg": DARK["bg"], "axis": "#5c6b88", "text": "#b4c0d6"}       # the dark graphs, in both
 _now = LIGHT
 
 
@@ -90,14 +91,14 @@ QRadioButton::indicator:checked { border:5px solid %(accent)s; width:8px; height
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color:%(line)s; }
 QSplitter::handle { background:transparent; }
 #nav { background:%(nav)s; border:none; border-right:1px solid %(nav_line)s; }
-#nav QLabel { color:#8fa0b2; }
+#nav QLabel { color:#9aa8c1; }
 #nav QLabel#brand { color:white; font-size:16px; font-weight:bold; }
-#nav QPushButton { background:transparent; color:#c3cfdb; border:none; border-radius:6px;
+#nav QPushButton { background:transparent; color:#dfe7f7; border:none; border-radius:6px;
                    text-align:left; padding:9px 10px; font-size:14px; }
 #nav QPushButton:hover { background:%(nav_hover)s; }
 #nav QPushButton:checked { background:%(nav_on)s; color:white; font-weight:bold;
                    border-left:3px solid %(accent)s; }
-#nav QPushButton:disabled { color:#4d5c6c; }
+#nav QPushButton:disabled { color:#5a6b8c; }
 #card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; text-align:left; }
 #card:hover, #card:focus { border:2px solid %(accent)s; background:%(card)s; }
 #card QLabel { background:transparent; }
@@ -105,6 +106,8 @@ QLabel#title { font-size:26px; font-weight:bold; }
 QLabel#cardtitle { font-size:18px; font-weight:bold; }
 #panel { background:%(card)s; border:1px solid %(line)s; border-radius:6px; }
 #panel QLabel { background:transparent; }
+#freeze { background:%(card)s; border:1px solid %(warn)s; border-radius:6px; }
+#freeze QLabel { color:%(warn)s; font-weight:bold; background:transparent; }
 #row { border:none; border-bottom:1px solid %(line)s; }
 QLabel#caption { color:%(muted)s; font-size:11px; font-weight:bold; }
 QLabel#muted { color:%(muted)s; }

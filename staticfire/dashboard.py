@@ -414,12 +414,12 @@ class LiveGraph(pg.GraphicsLayoutWidget):
             self.right.enableAutoRange(axis="y")
 
     def set_white(self, white: bool) -> None:
-        self.setBackground("w" if white else "k")
+        self.setBackground("w" if white else theme.GRAPH["bg"])
         for p in self.plots:
             for side in ("left", "bottom", "right"):
                 ax = p.getAxis(side)
-                ax.setPen("#555" if white else "#969696")
-                ax.setTextPen("#222" if white else "#b4b4b4")
+                ax.setPen("#555" if white else theme.GRAPH["axis"])
+                ax.setTextPen("#222" if white else theme.GRAPH["text"])
             if p.legend is not None:
                 for _, lbl in p.legend.items:
                     lbl.setText(lbl.text, color="#222" if white else "#ccc")

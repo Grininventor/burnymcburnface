@@ -56,7 +56,7 @@ SETTINGS = {"units": "metric", "theme": "system", "live": "black", "start": "hom
 CHOICES = {
     "units": [("Metric  (N, bar, mm, g)", "metric"), ("Imperial  (lbf, psi, in, lb)", "imperial")],
     "theme": [("Same as the system", "system"), ("Light", "light"), ("Dark", "dark")],
-    "live": [("Black", "black"), ("White (easier to read in sunlight)", "white")],
+    "live": [("Dark", "black"), ("White (easier to read in sunlight)", "white")],
     "start": [("Home", "home"), ("Remote DAQ", "station"), ("Ignition", "ignition"),
               ("Launch", "launch"), ("Weather", "weather"), ("Analysis", "analysis")],
 }
@@ -259,7 +259,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if key == "settings":
                 nl.addStretch(1)
             b = QtWidgets.QPushButton("  " + text)
-            b.setIcon(theme.icon(key, "#c3cfdb"))
+            b.setIcon(theme.icon(key, "#dfe7f7"))
             b.setIconSize(QtCore.QSize(22, 22))
             b.setCheckable(True)
             b.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)

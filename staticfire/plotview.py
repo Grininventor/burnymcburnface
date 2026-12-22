@@ -13,7 +13,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from . import units
+from . import theme, units
 from .dashboard import LegendLine
 
 # line colours for a white background, and for a black one
@@ -247,10 +247,10 @@ class PlotView(QtWidgets.QWidget):
                 self.glw.scene().removeItem(p.right)
         self.glw.clear()
         self.panels = []
-        self.glw.setBackground("k" if self.black else "w")
+        self.glw.setBackground(theme.GRAPH["bg"] if self.black else "w")
         self.hint()
         self._draw()
-        ink, line = ("#dddddd", "#888888") if self.black else ("#222222", "#666666")
+        ink, line = ("#dfe7f7", theme.GRAPH["axis"]) if self.black else ("#222222", "#666666")
         for p in self.panels:
             for side in ("left", "bottom", "right"):
                 ax = p.p.getAxis(side)
@@ -261,7 +261,7 @@ class PlotView(QtWidgets.QWidget):
             p.p.setTitle(p.p.titleLabel.text, color=ink)
             for _, text in p.p.legend.items:
                 text.setText(text.text, color=ink)
-            p.p.legend.setBrush("#000000b0" if self.black else "#ffffffc0")
+            p.p.legend.setBrush("#0b1220c8" if self.black else "#ffffffc0")
         self._mouse_mode()
         self.fit()
         if len(old) == len(self.panels):
