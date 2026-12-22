@@ -14,6 +14,11 @@ Safety logic (all enforced HERE, on the stand, not on the station):
 * The igniter output is only ever ON in FIRING, for at most igniter.pulse_s.
 * The countdown runs on the stand, so radio latency cannot shift T-0, and a
   radio dropout during ARMED or COUNTDOWN disarms automatically.
+* While SHIFT is held at the station, it says so ten times a second. In a "hold" countdown,
+  letting go or losing that signal for hold_timeout_s aborts. A "free" countdown runs on
+  until ABORT.
+* Optional arming hardware (arming.py): a servo-driven switch that must really be on, and
+  a second relay that is only closed while SHIFT is held or a countdown runs.
 * FIRE must carry the random key handed out by the ARM acknowledgement, so a
   stray/duplicated packet cannot fire.
 
@@ -49,6 +54,7 @@ import numpy as np
 
 from . import protocol as P
 from .config import MAX_POST_BURN_S, apply_sensor, load_config
+from .arming import make_arming
 from .buzzer import BuzzerDriver
 from .hardware import make_buzzer, make_hardware, volts_to_eng
 from .runfile import Recorder
@@ -67,6 +73,10 @@ class StandNode:
         self.names = [c["name"] for c in self.chans]
         self.daq, self.igniter = make_hardware(cfg, simulate)
         self.simulate = simulate
+        self.arming = make_arming(cfg, simulate, self.igniter)
+        self.switch_due: float | None = None      # the switch must be on by then
+        self.fire_mode = "free"                   # "hold": letting go of SHIFT aborts
+        self.last_hold = 0.0                      # last sign that SHIFT is held
         self.tx = transport or make_transport(cfg["radio"], "stand")
         self.dec = P.FrameDecoder()
         self.rec = Recorder(cfg["recording"]["data_dir"], self.chans)
@@ -183,13 +193,53 @@ class StandNode:
         prev = self.state
         self.state = SAFE
         self.arm_key = None
+        self._drive_arming()
         self.emit("safe", reason=reason, prev=prev)
+
+    def held(self) -> bool:
+        return time.monotonic() - self.last_hold < self.cfg["safety"]["hold_timeout_s"]
+
+    def _on_hold(self, key) -> None:
+        with self.lock:
+            if not key:
+                self.last_hold = 0.0
+            elif key == self.arm_key:
+                self.last_hold = time.monotonic()
+
+    def _drive_arming(self) -> None:
+        """Switch and SHIFT relay follow the state."""
+        a = self.arming
+        if a is None:
+            return
+        a.set_relay(self.state == FIRING or (self.state == ARMED and self.held()) or
+                    (self.state == COUNTDOWN and (self.fire_mode == "free" or self.held())))
+        a.flip(self.state in (ARMED, COUNTDOWN, FIRING))
+
+    def _arming_fault(self, now: float) -> str:
+        """Why it must be disarmed, or ""."""
+        a = self.arming
+        if self.state == COUNTDOWN and self.fire_mode == "hold" and not self.held():
+            return "SHIFT released" if not self.last_hold else "SHIFT signal lost"
+        if a is None:
+            return ""
+        if a.problem:
+            return f"hardware error: {a.problem}"
+        if a.switch_line:
+            if a.on:
+                self.switch_due = None
+            elif self.switch_due is None:
+                return "arming switch turned off by hand"
+            elif now > self.switch_due:
+                return "the arming switch did not turn on"
+        return ""
 
     def tick(self) -> None:
         now = time.monotonic()
         s = self.cfg["safety"]
         with self.lock:
             link_ok = (now - self.last_hb) < s["link_timeout_s"]
+            if self.arming:
+                self.arming.poll()
             if self.state in (ARMED, COUNTDOWN):
                 if not link_ok:
                     self._go_safe("link lost")
@@ -202,6 +252,9 @@ class StandNode:
                 elif (s["require_continuity"] and self.continuity_ok() is False):
                     self._go_safe("continuity lost")
                     self._stop_recording_later(0)
+                elif fault := self._arming_fault(now):
+                    self._go_safe(fault)
+                    self._stop_recording_later(1.0)
             if self.state == WAITING:
                 if now - self.wait_start > s["arm_timeout_s"]:
                     self._end_wait("no ignition detected (timeout)")
@@ -210,6 +263,7 @@ class StandNode:
             if self.state == COUNTDOWN and now >= self.countdown_end:
                 self.state = FIRING
                 self.fire_start = now
+                self._drive_arming()             # the SHIFT relay closes first
                 self.igniter.set(True)
                 if not self.ign_only:
                     self._start_burn_watch(now)
@@ -239,6 +293,7 @@ class StandNode:
             # hard guard: igniter can never be on outside FIRING
             if self.state != FIRING and self.igniter.state:
                 self.igniter.set(False)
+            self._drive_arming()
             if self.rec.active and self.state == SAFE and self.rec.n / self.daq.rate > \
                     self.cfg["recording"]["max_record_s"]:
                 self._finish_recording()
@@ -441,6 +496,7 @@ class StandNode:
                     self.igniter.set(False)
                     self.state = POSTFIRE
                     self.postfire_end = time.monotonic() + self.cfg["recording"]["post_fire_s"]
+                    self._drive_arming()
                     self.emit("abort", during=FIRING)
                     return {"ok": True, "msg": "igniter cut, still recording"}
                 if self.state == POSTFIRE:
@@ -494,6 +550,11 @@ class StandNode:
                             "msg": f"hardware error: {self.daq_error or self.igniter.error}"}
                 if s["require_continuity"] and not self.continuity_ok():
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY"}
+                a = self.arming
+                if a and a.problem:
+                    return {"ok": False, "msg": f"hardware error: {a.problem}"}
+                if a and a.switch_line and not a.servo and not a.on:
+                    return {"ok": False, "msg": "the arming switch at the stand is off"}
                 self.ign_only = m.get("record", True) is False
                 if not self.ign_only:
                     self._auto_tare()
@@ -503,7 +564,11 @@ class StandNode:
                     self.rec.start(meta)
                 self.arm_key = secrets.randbits(31)
                 self.arm_time = time.monotonic()
+                self.last_hold = 0.0
+                if a:
+                    self.switch_due = self.arm_time + float(a.a["servo_move_s"]) + 1.0
                 self.state = ARMED
+                self._drive_arming()
                 run = "" if self.ign_only else self.rec.name
                 self.emit("armed", run=run)
                 return {"ok": True, "msg": "ARMED" + (", not recording" if self.ign_only else "")
@@ -523,18 +588,29 @@ class StandNode:
                     return {"ok": False, "msg": f"countdown {cd!r} s is not allowed by the "
                                                 f"stand's config ({s['countdown_options']})"}
                 cd = float(cd)
+                mode = m.get("mode")               # not sent by older stations
+                if mode not in (None, "hold", "free"):
+                    return {"ok": False, "msg": f"unknown fire mode {mode!r}"}
+                if (mode or (self.arming and self.arming.relay)) and not self.held():
+                    # also stops a FIRE that the radio delivers late
+                    return {"ok": False, "msg": "SHIFT was not held, or its signal did not "
+                                                "arrive: try again"}
+                if self.arming and self.arming.switch_line and not self.arming.on:
+                    return {"ok": False, "msg": "the arming switch is not on yet"}
                 if s["require_continuity"] and not self.continuity_ok():
                     self._go_safe("continuity lost")
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY - disarmed"}
                 self.state = COUNTDOWN
+                self.fire_mode = "hold" if mode == "hold" and not instant else "free"
                 self.countdown_end = time.monotonic() + cd
                 if instant:
                     self.tick()              # with its checks; doesn't wait for the radio
                     if self.state != FIRING:
                         return {"ok": False, "msg": f"not fired ({self.state})"}
                     return {"ok": True, "msg": "igniter on"}
-                self.emit("countdown", seconds=cd)
-                return {"ok": True, "msg": f"countdown {cd:.0f} s"}
+                self._drive_arming()
+                self.emit("countdown", seconds=cd, mode=self.fire_mode)
+                return {"ok": True, "msg": f"countdown {cd:.0f} s", "mode": self.fire_mode}
 
             if cmd == "tare":
                 if self.state != SAFE:
@@ -706,7 +782,15 @@ class StandNode:
             "sensors": {c["name"]: c["sensor"] for c in self.chans if c.get("sensor")},
             "vals": [round(float(v), 3) for v in self.latest_eng],
         }
+        if self.arming:
+            if self.arming.switch_line:
+                st["sw"] = self.arming.on
+            if self.arming.relay:
+                st["shift"] = self.arming.relay.state
+            if self.arming.problem:
+                st["daq_err"] = st["daq_err"] or self.arming.problem
         if self.state == COUNTDOWN:
+            st["fmode"] = self.fire_mode
             st["countdown"] = round(max(0.0, self.countdown_end - now), 3)
         if self.state == WAITING:
             st["wait_left"] = round(self.cfg["safety"]["arm_timeout_s"] - (now - self.wait_start))
@@ -765,6 +849,10 @@ class StandNode:
                 data = self.tx.read(0.02)
                 for fr in self.dec.feed(data) if data else []:
                     self.last_hb = time.monotonic()
+                    if fr.type == P.Msg.HEARTBEAT and fr.body:
+                        d = fr.json()
+                        if "hold" in d:
+                            self._on_hold(d["hold"])
                     if fr.type == P.Msg.CMD:
                         ack = self.handle_cmd(fr.json())
                         self.send_json(P.Msg.ACK, ack)
@@ -788,6 +876,8 @@ class StandNode:
             self.igniter.set(False)
             if self.buzzer:
                 self.buzzer.stop()
+            if self.arming:
+                self.arming.close()          # flips the switch off
             self.igniter.close()
         finally:
             if self.rec.active:

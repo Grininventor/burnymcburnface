@@ -91,9 +91,8 @@ The pressure unit for c\*/Cf is taken from the channel unit (`Pa`, `kPa`, `bar`,
 Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE**
 
 - **ARM** only works if the radio link is up, the DAQ is healthy and continuity is good.
-  The station's ARM button also stays disabled until "range is clear" is ticked, and
-  that box unticks itself after every test. Arming starts recording, so you get a
-  pre-fire baseline.
+  Arming starts recording, so you get a pre-fire baseline. Check that the range is clear
+  before you press it: the program can't.
 - **Automatic tare:** the stand tares once, just before every recording starts (for a
   test: when you arm). The Tare button is still there for checking the sensors.
   If a zero is over 10 % of a sensor's range, the station's log says **CHECK**: a tare would
@@ -103,7 +102,17 @@ Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE
   then, and it is all kept if the test is aborted, misfires or the computer crashes.
   Recordings started with the record button are never trimmed.
 - At the station, **FIRE** only works while SHIFT is held (SHIFT + click, or SHIFT + Space),
-  so a stray click or key can't fire.
+  so a stray click or key can't fire. The stand checks this too, so a FIRE that the radio
+  delivers after you let go is refused.
+- **During the countdown**, choose:
+  - **Hold SHIFT** (default): keep it held until ignition. Letting go aborts at once. Losing
+    the radio for `hold_timeout_s` (0.5 s) aborts too, so with a weak link expect false aborts.
+  - **Hands free:** the countdown runs on after you let go. **Esc** aborts.
+- **Esc** aborts from any page of the app, also with SHIFT held or a dialog open, so a big USB
+  button that acts as the Esc key works. It only reaches the app **while its window is in
+  front**: the state box says CLICK THIS WINDOW when it isn't. Try the button before each
+  test (arm with the key out, then press it). It goes through the laptop and the radio, so it
+  is not a hard-wired emergency stop.
 - **FIRE** must include a random key that came back in the ARM reply. A stale or
   duplicated packet, or a second station, can't fire the motor.
 - **The countdown runs on the stand**, so radio lag can't shift T-0. Choose 5 s (default)
@@ -246,6 +255,31 @@ the igniter open it reads 5 V, and with the sense line shorted it reads 0 V. The
 current is about 1 mA, far below any igniter's no-fire current. Tie the 6008 ground to
 the igniter battery's negative terminal so the reading has a reference. When the relay
 closes, the sense node goes above 5 V, which the 6008 can tolerate on the ±10 V range.
+
+### Arming switch, servo and SHIFT relay (optional, T7 only)
+```
+ battery (+) ─ ARM KEY ─ toggle switch ─ SHIFT relay ─ igniter relay ─┬─ igniter ─ battery (−)
+                         (servo, FIO2)     (FIO3)         (FIO0)      └─ continuity sense
+```
+Set the lines you use in `[arming]`; leave the others empty.
+
+- **Servo** (`servo_line`): **ARM** flips the toggle on; disarming, aborting, the end of the
+  igniter pulse and starting or closing the program flip it off. The servo pushes, moves
+  aside, then gets no signal, so you can always flip the switch by hand. Power it from its own
+  5-6 V supply with the ground shared, not from the T7. FIO0, 2, 3, 4 or 5 only.
+- **Position** (`switch_line`): use a two-pole switch, with the second pole between this input
+  and GND, closed = on. The stand then checks that the switch really moved, refuses to fire
+  if it is off, and disarms if someone flips it off by hand. The station shows **ARM SWITCH**.
+- **SHIFT relay** (`shift_line`): closed while SHIFT is held when armed, and during a
+  countdown. It uses the same `active_low` and `open_drain` settings as the igniter relay.
+- Find the servo positions with the key out and no igniter:
+  `python -m staticfire.arming --config config.toml`
+- **The switch is not fail-safe.** If the stand loses power it stays where it is. A servo can
+  also twitch at power-up. Before approaching, remove the key; when setting up, turn the key
+  last, with the switch seen to be off.
+- Both relays are driven by the same T7 and program. Two contacts guard against one that
+  welds shut, not against a fault in the program or the T7. A welded relay is not detected.
+- If the stand program or its computer crashes, the T7 keeps its outputs as they were.
 
 ### Warning buzzer (optional)
 
@@ -526,7 +560,7 @@ Test procedure in the GUI:
      weighed the grains with their liner, tick **incl. liner** and enter the liner
      mass: it is subtracted.
 3. Connect the igniter and confirm continuity shows **OK**.
-4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
+4. Clear the range, insert the physical arm key, then press **ARM**.
 5. Pick the **countdown** (5 or 10 s), then hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held),
    or press **SHIFT + Space**. While you are typing in a text or number field, SHIFT + Space
    only types. Watch the countdown; **Esc / ABORT**
@@ -563,7 +597,7 @@ there is no thrust channel or `end_on_burnout = false`. All of these are under
 
 ### Ignition only
 
-Open **Ignition**, check the range, tick **Range is clear**, press **ARM**, then hold
+Open **Ignition**, check that the range is clear, press **ARM**, then hold
 **SHIFT** and click **FIRE**, or press **SHIFT + Space**. It is the same firing sequence as a recorded test, with the same
 checks at the stand: igniter continuity, the arm key code, the countdown on the stand, and
 automatic disarming if the radio link is lost. The differences:
@@ -706,6 +740,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/station_client.py` | station link logic: commands, live backup, downloads |
 | `staticfire/app.py` | the station window: side menu, home, settings, connections |
 | `staticfire/station.py` | the firing / live graph page and the analysis page |
+| `staticfire/arming.py` | arming switch with servo, SHIFT relay, and a program to try them |
 | `staticfire/dashboard.py` | big values, sensor tiles, link monitor and graphs of the live page |
 | `staticfire/plotview.py` | the interactive graphs of the Analysis page |
 | `staticfire/theme.py`, `units.py` | light and dark looks; metric / imperial display |

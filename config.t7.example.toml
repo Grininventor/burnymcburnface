@@ -191,6 +191,18 @@ link_timeout_s     = 3.0      # auto-disarm if no radio traffic for this long
 countdown_s        = 5        # default countdown; it runs on the STAND after FIRE
 countdown_options  = [5, 10]  # choices in the station
 require_continuity = true
+hold_timeout_s     = 0.5      # "Hold SHIFT" countdown: abort this long after the last signal
+
+# Optional arming hardware in series with the igniter relay (see README). Try it with:
+#   python -m staticfire.arming --config config.toml
+[arming]
+shift_line    = ""       # e.g. "FIO3": relay that closes while SHIFT is held at the station
+servo_line    = ""       # e.g. "FIO2": servo that flips the arming switch (FIO0, 2, 3, 4 or 5)
+switch_line   = ""       # e.g. "EIO0": second pole of that switch, closed to GND = on
+servo_on_us   = 1900     # servo positions, as pulse length
+servo_off_us  = 1100
+servo_rest_us = 1500     # out of the way, so the switch can be flipped by hand
+servo_move_s  = 0.6
 
 # Optional warning buzzer at the stand, on its own output (see README). Not used in
 # external ignition mode. Test it with:  python -m staticfire.buzzer --config config.toml

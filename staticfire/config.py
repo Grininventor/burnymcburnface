@@ -41,6 +41,16 @@ DEFAULTS: dict = {
         "countdown_s": 5,              # default, preselected in the station
         "countdown_options": [5, 10],  # what the station can choose from
         "require_continuity": True,
+        "hold_timeout_s": 0.5,         # SHIFT counts as let go this long after its last signal
+    },
+    "arming": {                   # T7 only, optional, see arming.py. "" = not fitted
+        "shift_line": "",         # relay that follows the SHIFT key, in series with fire_line
+        "servo_line": "",         # servo that flips the arming switch: FIO0, 2, 3, 4 or 5
+        "servo_on_us": 1900,      # servo positions, as pulse length
+        "servo_off_us": 1100,
+        "servo_rest_us": 1500,    # out of the way of the switch
+        "servo_move_s": 0.6,      # time for each movement
+        "switch_line": "",        # second pole of the switch, closed to GND = on
     },
     "buzzer": {                   # warning buzzer at the stand, internal mode only
         "line": "",               # digital output, "" = no buzzer
@@ -241,6 +251,9 @@ def validate(cfg: dict) -> None:
         if bz["line"].strip("/").upper() == ig["fire_line"].strip().strip("/").upper():
             raise ValueError("buzzer.line and igniter.fire_line are the same output: "
                              "the buzzer would fire the igniter")
+    _check_arming(cfg)
+    if not 0.2 <= cfg["safety"]["hold_timeout_s"] <= 2:
+        raise ValueError("safety.hold_timeout_s must be 0.2 to 2 s")
     cc = cfg["igniter"]["continuity_channel"]
     if cc and cc not in names:
         raise ValueError(f"continuity_channel {cc!r} is not a defined channel")
@@ -248,6 +261,37 @@ def validate(cfg: dict) -> None:
         cfg["safety"]["require_continuity"] = False
     if cfg["igniter"]["pulse_s"] > 5:
         raise ValueError("igniter pulse_s > 5 s is not allowed")
+
+
+def _check_arming(cfg: dict) -> None:
+    a = cfg["arming"]
+    keys = ("shift_line", "servo_line", "switch_line")
+    for k in keys:
+        a[k] = a[k].strip().upper()
+    if not any(a[k] for k in keys) or cfg["igniter"]["mode"] != "internal":
+        return
+    if cfg["daq"]["backend"] != "labjack_t7":
+        raise ValueError("[arming] needs a LabJack T7")
+    used = {cfg["igniter"]["fire_line"].strip().upper(): "igniter.fire_line"}
+    if cfg["buzzer"]["line"]:
+        used[cfg["buzzer"]["line"].upper()] = "buzzer.line"
+    for k in keys:
+        if not a[k]:
+            continue
+        if not re.fullmatch(r"(FIO|EIO)[0-7]|CIO[0-3]", a[k]):
+            raise ValueError(f'arming.{k} must be like "FIO3", got {a[k]!r}')
+        if a[k] in used:
+            raise ValueError(f"arming.{k} and {used[a[k]]} are the same line")
+        used[a[k]] = f"arming.{k}"
+    if a["servo_line"]:
+        if a["servo_line"] not in ("FIO0", "FIO2", "FIO3", "FIO4", "FIO5"):
+            raise ValueError("arming.servo_line must be FIO0, FIO2, FIO3, FIO4 or FIO5: the "
+                             "T7 has no servo signal on the others")
+        us = [a[k] for k in ("servo_on_us", "servo_off_us", "servo_rest_us")]
+        if len(set(us)) != 3 or not all(500 <= x <= 2500 for x in us):
+            raise ValueError("arming.servo_..._us must be three different values, 500 to 2500")
+        if not 0.1 <= a["servo_move_s"] <= 3:
+            raise ValueError("arming.servo_move_s must be 0.1 to 3 s")
 
 
 def load_t7_config(path: str | None = None) -> dict:

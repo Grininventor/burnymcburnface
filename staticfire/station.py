@@ -82,7 +82,6 @@ class FiringPage(QtWidgets.QWidget):
         self.buf = [deque(maxlen=n) for _ in self.chans]
         self.state = "NO LINK"
         self.downloading = False
-        self._last_seen_run = None
         self._pending: dict[str, int] = {}
 
         self.peaks = np.full(len(self.chans), np.nan)     # since the graphs or a test started
@@ -110,7 +109,7 @@ class FiringPage(QtWidgets.QWidget):
         self.link_name = "T7" if main.kind == "daq" else "Radio"
         self.cells = {}
         for key, text in (("test", "Test"), ("link", self.link_name), ("cont", "Igniter"),
-                          ("ign", "Fire output"), ("rec", "Recording"), ("run", "Last run")):
+                          ("sw", "Arm switch"), ("ign", "Fire output"), ("rec", "Recording"), ("run", "Last run")):
             self.cells[key] = cell = HeaderCell(text)
             sh.addWidget(cell, 1)
 
@@ -152,8 +151,6 @@ class FiringPage(QtWidgets.QWidget):
         sbox = QtWidgets.QGroupBox("Firing")
         self.sbox = sbox
         sl = QtWidgets.QVBoxLayout(sbox)
-        self.chk_clear = QtWidgets.QCheckBox("Range is clear, everyone at a safe distance")
-        sl.addWidget(self.chk_clear)
         self.cd_row = QtWidgets.QWidget()
         cl_ = QtWidgets.QHBoxLayout(self.cd_row)
         cl_.setContentsMargins(0, 0, 0, 0)
@@ -173,6 +170,21 @@ class FiringPage(QtWidgets.QWidget):
         self.cd_buttons[0] = self.b_instant
         cl_.addStretch(1)
         sl.addWidget(self.cd_row)
+        self.hold_row = QtWidgets.QWidget()
+        hl = QtWidgets.QHBoxLayout(self.hold_row)
+        hl.setContentsMargins(0, 0, 0, 0)
+        self.b_hold = QtWidgets.QRadioButton("Hold SHIFT")
+        self.b_hold.setToolTip("Keep SHIFT held until ignition. Letting go aborts, and so does "
+                               "a radio dropout of about half a second")
+        self.b_free = QtWidgets.QRadioButton("Hands free (Esc aborts)")
+        self.b_free.setToolTip("SHIFT is only needed to start the countdown. Esc aborts, also "
+                               "from a big button that acts as the Esc key")
+        self.b_hold.setChecked(True)
+        self.b_hold.toggled.connect(lambda _: self.update_fire_button())
+        hl.addWidget(self.b_hold)
+        hl.addWidget(self.b_free)
+        hl.addStretch(1)
+        sl.addWidget(self.hold_row)
         self.pb_row = QtWidgets.QWidget()
         pl = QtWidgets.QHBoxLayout(self.pb_row)
         pl.setContentsMargins(0, 0, 0, 0)
@@ -300,7 +312,7 @@ class FiringPage(QtWidgets.QWidget):
         self.voice = main.voice
         self.caller = CountdownCaller(int(max(self.cd_buttons)), self.voice.lead)
         self.last_link = None
-        self.shift = False
+        self._shift = False
         QtWidgets.QApplication.instance().installEventFilter(self)
         self.last_state = None
         self.plot_dirty = False
@@ -415,7 +427,6 @@ class FiringPage(QtWidgets.QWidget):
         if on == self.record:
             return
         self.record = on
-        self.chk_clear.setChecked(False)
         self.b_instant.setVisible(not on)
         self.cd_buttons[self.cfg["safety"]["countdown_s"]].setChecked(True)   # never instant
         self.right.setCurrentIndex(0 if on else 1)
@@ -525,6 +536,20 @@ class FiringPage(QtWidgets.QWidget):
         self.run_cmd("arm", lambda: self.cl.arm(meta, pb))
 
     # ------------------------------------------------------------ hold SHIFT to fire
+    @property
+    def shift(self) -> bool:
+        return self._shift
+
+    @shift.setter
+    def shift(self, down: bool) -> None:
+        if down != self._shift:
+            self._shift = down
+            self.cl.set_hold(down)         # the stand's SHIFT relay and "Hold SHIFT" countdown
+            self.update_fire_button()
+
+    def esc_aborts(self) -> bool:
+        return self.state in ("ARMED", "COUNTDOWN", "FIRING") and self.mode != "external"
+
     def shift_down(self) -> bool:
         mods = QtGui.QGuiApplication.queryKeyboardModifiers()
         return self.shift or bool(mods & QtCore.Qt.KeyboardModifier.ShiftModifier)
@@ -533,22 +558,24 @@ class FiringPage(QtWidgets.QWidget):
         t = ev.type()
         if t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
                 and ev.key() == QtCore.Qt.Key.Key_Shift:
-            down = t == QtCore.QEvent.Type.KeyPress
-            if down != self.shift:
-                self.shift = down
-                self.update_fire_button()
+            self.shift = t == QtCore.QEvent.Type.KeyPress
+        elif t == QtCore.QEvent.Type.KeyPress and ev.key() == QtCore.Qt.Key.Key_Escape \
+                and self.esc_aborts():
+            # before anything else gets it: with SHIFT held, or with a dialog or list open,
+            # the window's Esc shortcut would not work
+            if not ev.isAutoRepeat():
+                self.do_abort()
+            return True
         elif t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
                 and ev.key() == QtCore.Qt.Key.Key_Space \
                 and ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier \
                 and self.space_fires():
             if t == QtCore.QEvent.Type.KeyPress and not ev.isAutoRepeat():
                 self.shift = True
-                self.update_fire_button()
                 self.b_fire.click()        # does nothing unless FIRE is enabled
             return True                    # not also a press on the button with the focus
-        elif t == QtCore.QEvent.Type.ApplicationDeactivate and self.shift:
-            self.shift = False             # released while another app had focus
-            self.update_fire_button()
+        elif t == QtCore.QEvent.Type.ApplicationDeactivate:
+            self.shift = False             # letting go would not be seen in another app
         return False
 
     def space_fires(self) -> bool:
@@ -570,6 +597,8 @@ class FiringPage(QtWidgets.QWidget):
         cd = self.countdown_choice()
         for b in self.cd_buttons.values():
             b.setEnabled(st.get("state") not in ("COUNTDOWN", "FIRING", "POSTFIRE"))
+        for b in (self.b_hold, self.b_free):
+            b.setEnabled(bool(cd) and st.get("state") not in ("COUNTDOWN", "FIRING", "POSTFIRE"))
         if ready and self.shift:
             set_text(self.b_fire, f"FIRE  ({cd:g} s countdown)" if cd else "FIRE NOW")
             style_button(self.b_fire, "#e74c3c")
@@ -590,8 +619,15 @@ class FiringPage(QtWidgets.QWidget):
         cd = self.countdown_choice()
         if not cd:
             self.caller.reset()            # no countdown event will do it
-        self.say(f"FIRE sent ({cd:g} s countdown)" if cd else "FIRE sent (instant)")
-        self.run_cmd("fire", lambda: self.cl.fire(cd))
+        mode = "hold" if cd and self.b_hold.isChecked() else "free"
+        self.say(f"FIRE sent ({cd:g} s countdown, "
+                 f"{'hold SHIFT' if mode == 'hold' else 'hands free'})"
+                 if cd else "FIRE sent (instant)")
+        # the stand only fires while SHIFT is held. Through the property, so that letting go
+        # is always noticed; then once more, right before FIRE
+        self.shift = True
+        self.cl.set_hold(True)
+        self.run_cmd("fire", lambda: self.cl.fire(cd, mode))
 
     def do_abort(self):
         self.say("STOP sent" if self.mode == "external" else "ABORT sent")
@@ -799,8 +835,6 @@ class FiringPage(QtWidgets.QWidget):
                 v.speak("stopped")
         if e == "ignition":
             self.fired_at = time.monotonic()
-        if e == "safe" and not self.record and ev.get("prev") in ("COUNTDOWN", "FIRING"):
-            self.chk_clear.setChecked(False)           # confirm the range again
         if e == "run_saved":
             self.freeze_on_run(ev.get("name", "run"))
             self.refresh_runs()
@@ -819,8 +853,8 @@ class FiringPage(QtWidgets.QWidget):
             if self.record else
             "This stand is set up for an external firing system, so it cannot fire. To use "
             "it for ignition, set igniter.mode = \"internal\" in its config file.")
-        self.chk_clear.setVisible(not ext)
         self.cd_row.setVisible(not ext)
+        self.hold_row.setVisible(not ext)
         self.b_fire.setVisible(not ext)
         self.ext_note.setVisible(mode == "external")
         # external mode: START TEST toggles into STOP RECORDING, so the separate
@@ -832,6 +866,10 @@ class FiringPage(QtWidgets.QWidget):
             self.say(f"stand is in {mode} ignition mode")
 
     def refresh(self):
+        if self.shift and QtGui.QGuiApplication.platformName() != "offscreen" and not (
+                QtGui.QGuiApplication.queryKeyboardModifiers()
+                & QtCore.Qt.KeyboardModifier.ShiftModifier):
+            self.shift = False             # let go, but the system never told us
         st = self.cl.status
         link = self.cl.link_ok
         state = st.get("state", "?") if link else "NO LINK"
@@ -849,6 +887,16 @@ class FiringPage(QtWidgets.QWidget):
         if state == "WAITING" and "wait_left" in st:
             extra = (f"<br><span style='font-size:12px'>for ignition; recording stops in "
                      f"{st['wait_left']} s</span>")
+        if state == "COUNTDOWN":
+            extra = ("<br><span style='font-size:13px'>"
+                     + ("keep SHIFT held: letting go aborts" if st.get("fmode") == "hold"
+                        else "hands free: Esc aborts") + "</span>")
+        # Esc from a button beside the laptop only arrives in the app that is in front
+        if state in ("ARMED", "COUNTDOWN", "FIRING") and mode != "external" and \
+                QtGui.QGuiApplication.applicationState() != \
+                QtCore.Qt.ApplicationState.ApplicationActive:
+            extra = ("<br><span style='font-size:13px'>CLICK THIS WINDOW: "
+                     "Esc does not reach it now</span>")
         big = state
         if state == "COUNTDOWN":
             rem = self.caller.remaining(time.monotonic())
@@ -895,8 +943,7 @@ class FiringPage(QtWidgets.QWidget):
         else:
             set_text(self.b_arm, "ARM")
             style_button(self.b_arm, "#d68910")
-            self.b_arm.setEnabled(safe and self.chk_clear.isChecked()
-                                  and mode != "external")
+            self.b_arm.setEnabled(safe and mode != "external")
         self.update_fire_button()
         self.post_burn.setEnabled(state not in ("ARMED", "COUNTDOWN", "FIRING", "WAITING",
                                                 "POSTFIRE"))      # it is sent when arming
@@ -913,13 +960,6 @@ class FiringPage(QtWidgets.QWidget):
                 cb.blockSignals(False)
         self.b_dl.setEnabled(safe and not self.downloading)
         self.b_refresh.setEnabled(safe)
-        # after every completed test, make the operator re-confirm the range
-        last = st.get("last_run")
-        if last and self._last_seen_run not in (None, last):
-            self.chk_clear.setChecked(False)
-        if last:
-            self._last_seen_run = last
-
         vals = (st.get("vals") or []) if link else []
         for card in self.value_cards:
             if card.isVisible():
@@ -946,13 +986,18 @@ class FiringPage(QtWidgets.QWidget):
             cell["test"].set(self.info.name.text().strip() or
                              ("Characterisation" if kind == "bates" else "Static fire"))
         else:
-            cell["test"].set("choose type", "warn")
+            cell["test"].set("set type", "warn")
         cell["link"].set("OK" if link else "NO LINK", "ok" if link else "bad", True)
         cont = st.get("cont")
         if cont is None or not link:
             cell["cont"].set("–", "muted")
         else:
             cell["cont"].set("OK" if cont else "OPEN", "ok" if cont else "bad", True)
+        cell["sw"].setVisible("sw" in st)
+        if "sw" in st:
+            on = st["sw"] if link else None
+            cell["sw"].set({None: "–", True: "ON", False: "off"}[on],
+                           "bad" if on else "text", bool(on))
         if not link:
             cell["ign"].set("–", "muted")
         else:
@@ -980,12 +1025,15 @@ class FiringPage(QtWidgets.QWidget):
         elif state == "ARMED":
             cd = self.countdown_choice()
             sub = (f"SHIFT + Space, or SHIFT + click on FIRE: "
-                   f"{f'{cd:g} s countdown' if cd else 'fires AT ONCE'}.\n"
+                   f"{f'{cd:g} s countdown' if cd else 'fires AT ONCE'}"
+                   f"{', keep SHIFT held' if cd and self.b_hold.isChecked() else ''}.\n"
                    f"Auto-disarm in {st.get('arm_left', 0)} s")
         elif state == "COUNTDOWN":
             rem = self.caller.remaining(time.monotonic())
             rem = st.get("countdown", 0) if rem is None else rem
-            size, big, sub = 220, str(int(-(-max(0.0, rem) // 1))), "Esc = ABORT"
+            size, big, sub = 220, str(int(-(-max(0.0, rem) // 1))), (
+                "Keep SHIFT held. Letting go, or Esc = ABORT" if st.get("fmode") == "hold"
+                else "Esc = ABORT")
         elif state == "FIRING":
             size, big, sub = 110, "IGNITION", "Esc = cut the igniter"
         elif state == "NO LINK":

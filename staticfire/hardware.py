@@ -389,11 +389,12 @@ class SimIgniter:
         self.error = ""
         self.fire_time: float | None = None   # monotonic time first energised
         self.pulse = float(cfg["igniter"]["pulse_s"]) if cfg else 1.0
+        self.chain = lambda: True             # other switches in the igniter circuit
         self.lock = threading.Lock()
 
     def set(self, on: bool) -> None:
         with self.lock:
-            if on and not self.state and self.fire_time is None:
+            if on and not self.state and self.fire_time is None and self.chain():
                 self.fire_time = time.monotonic()
             self.state = on
 

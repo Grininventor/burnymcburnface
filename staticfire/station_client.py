@@ -30,6 +30,7 @@ class CommandError(Exception):
 
 class StationClient:
     HEARTBEAT_S = 0.25
+    HOLD_S = 0.1              # while SHIFT is held
 
     def __init__(self, cfg: dict, transport=None):
         self.cfg = cfg
@@ -43,6 +44,8 @@ class StationClient:
         self.last_rx = 0.0
         self.status: dict = {}
         self.arm_key: int | None = None
+        self.hold = False
+        self._hold_lock = threading.Lock()     # no "held" may follow "let go"
         self.running = False
         self.rx_bytes = 0
         self.telem_frames = 0
@@ -96,8 +99,26 @@ class StationClient:
 
     def _hb_loop(self) -> None:
         while self.running:
-            self._send(P.Msg.HEARTBEAT)
-            time.sleep(self.HEARTBEAT_S)
+            self._beat()
+            t = time.monotonic()
+            while self.running and time.monotonic() - t < (
+                    self.HOLD_S if self.hold else self.HEARTBEAT_S):
+                time.sleep(0.02)
+
+    def _beat(self) -> None:
+        with self._hold_lock:
+            key = self.arm_key
+            self._send(P.Msg.HEARTBEAT, {"hold": key} if self.hold and key else None)
+
+    def set_hold(self, on: bool) -> None:
+        """SHIFT is held, or was let go: the stand needs to know at once."""
+        with self._hold_lock:
+            was, self.hold = self.hold, on
+            if was and not on:
+                for _ in range(3):           # a packet may get lost
+                    self._send(P.Msg.HEARTBEAT, {"hold": 0})
+        if on:
+            self._beat()
 
     def command(self, cmd: str, timeout: float = 4.0, retry_s: float = 0.6, **kw) -> dict:
         """Send a command and wait for its ACK, retrying over a lossy link.
@@ -130,11 +151,20 @@ class StationClient:
         self.arm_key = ack["key"]
         return ack
 
-    def fire(self, countdown_s: float | None = None) -> dict:
+    def fire(self, countdown_s: float | None = None, mode: str | None = None) -> dict:
+        """mode "hold": the countdown aborts when set_hold(False) is called, "free": it
+        doesn't. Both need set_hold(True) first."""
         if self.arm_key is None:
             raise CommandError("not armed from this station")
         extra = {} if countdown_s is None else {"countdown": countdown_s}
-        return self.command("fire", key=self.arm_key, **extra)
+        if mode:
+            extra["mode"] = mode
+        ack = self.command("fire", key=self.arm_key, **extra)
+        if mode == "hold" and ack.get("mode") != "hold":
+            self.abort()
+            raise CommandError("aborted: the program on the stand computer is too old for "
+                               "\"Hold SHIFT\". Update it, or use \"Hands free\"")
+        return ack
 
     def abort(self) -> dict:
         """Abort is sent several times without waiting, then confirmed."""

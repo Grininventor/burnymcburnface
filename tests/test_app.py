@@ -78,9 +78,8 @@ def test_ignition_page_fires_and_records_nothing(env):
     f = w.fire
     assert w.page == "ignition" and spin(lambda: f.cl.link_ok and f.big.text() == "SAFE")
     assert f.b_arm.isVisible() and not f.info.isVisible() and not f.b_rec.isVisible()
-    assert not f.tabs.isVisible() and not f.b_arm.isEnabled()
-    f.chk_clear.setChecked(True)
-    spin(f.b_arm.isEnabled)
+    assert not f.tabs.isVisible()
+    assert spin(f.b_arm.isEnabled)
     f.b_arm.click()
     assert spin(lambda: f.big.text() == "ARMED" and f.cl.arm_key is not None)
     # armed: every other page is locked
@@ -95,13 +94,11 @@ def test_ignition_page_fires_and_records_nothing(env):
     assert spin(lambda: f.big.text() == "5") and spin(lambda: f.big.text() == "2", 5)
     assert spin(lambda: f.big.text() == "IGNITION", 4)
     assert spin(lambda: f.big.text() == "FIRED" and "0:0" in f.big_sub.text(), 4)
-    assert spin(lambda: not f.chk_clear.isChecked(), 2)             # confirm the range again
     assert not list(Path(node.cfg["recording"]["data_dir"]).glob("*")) and not boxes
     # the station page is the same connection
     assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
     w.nav["station"].click()
     assert w.fire is f and f.tabs.isVisible() and f.value_cards[0].isVisible() and f.b_rec.isVisible()
-    assert not f.chk_clear.isChecked()
     # a finished run stays on the graphs, but its bar is not for the ignition page
     f.rec_t, f.rec_d = [[0.0, 0.1]], [[[0.0] * len(f.chans)] * 2]
     f.freeze_on_run("run_x.npz")
@@ -269,8 +266,56 @@ def test_shift_space_on_the_station_page_but_not_while_typing(env):
     space(w, press=False)
     assert not spin(lambda: node.state != "ARMED", 0.6) and f.info.name.text() == " "
     f.info.name.clearFocus()
-    space(w)
-    space(w, press=False)
+    space(w)                              # still held: QTest lets go of SHIFT with the space bar
     assert spin(lambda: node.state == "COUNTDOWN", 2)
     w.escape()
     assert spin(lambda: node.state == "SAFE", 2)
+
+
+def key(w, k, press=True, shift=False):
+    from PyQt6 import QtTest
+    M = QtCore.Qt.KeyboardModifier
+    f = QtTest.QTest.keyPress if press else QtTest.QTest.keyRelease
+    f(w.windowHandle(), k, M.ShiftModifier if shift else M.NoModifier)
+
+
+def test_hold_shift_or_hands_free(env):
+    w, node, spin, boxes, _ = env
+    K = QtCore.Qt.Key
+    w.go("ignition")
+    w.activateWindow()
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok and QtWidgets.QApplication.activeWindow() is w)
+    assert f.b_hold.isChecked() and f.b_hold.isVisible() and not f.cells["sw"].isVisible()
+
+    def start():
+        assert spin(lambda: not f._pending.get("abort") and f.state == "SAFE")
+        f.do_arm()
+        assert spin(lambda: f.state == "ARMED" and f.cl.arm_key is not None)
+        key(w, K.Key_Shift, shift=True)
+        space(w)                          # (QTest would let go of SHIFT with the space bar)
+        assert spin(lambda: node.state == "COUNTDOWN" and f.state == "COUNTDOWN", 2)
+    start()
+    spin(lambda: False, 0.8)
+    assert node.state == "COUNTDOWN" and "SHIFT held" in f.big_sub.text()
+    key(w, K.Key_Shift, press=False)                                # let go
+    assert spin(lambda: node.state == "SAFE", 0.4)
+    f.b_free.setChecked(True)
+    start()
+    key(w, K.Key_Shift, press=False)
+    assert not spin(lambda: node.state != "COUNTDOWN", 1.0)
+    # the big Esc button: also with a dialog in front, and with SHIFT held
+    d = QtWidgets.QDialog(w)
+    d.show()
+    d.activateWindow()
+    spin(lambda: QtWidgets.QApplication.activeWindow() is d)
+    key(d, K.Key_Escape)
+    assert spin(lambda: node.state == "SAFE", 1)
+    d.close()
+    w.activateWindow()
+    spin(lambda: QtWidgets.QApplication.activeWindow() is w)
+    start()
+    key(w, K.Key_Escape, shift=True)
+    assert spin(lambda: node.state == "SAFE", 1)
+    key(w, K.Key_Shift, press=False)
+    assert node.igniter.fire_time is None and not boxes

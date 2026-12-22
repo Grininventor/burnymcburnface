@@ -21,7 +21,7 @@ import numpy as np
 
 
 class Msg(IntEnum):
-    HEARTBEAT = 1    # station -> stand   json {}
+    HEARTBEAT = 1    # station -> stand   json {} or {"hold": arm key, or 0} (SHIFT)
     STATUS = 2       # stand -> station   json {...}
     CMD = 3          # station -> stand   json {"id":..,"cmd":..,...}
     ACK = 4          # stand -> station   json {"id":..,"ok":..,"msg":..,...}
