@@ -46,6 +46,9 @@ class StationClient:
         self.running = False
         self.rx_bytes = 0
         self.telem_frames = 0
+        self.telem_samples = 0
+        self.lost_frames = 0
+        self._rx_seq: int | None = None
 
         self.on_status: list[Callable[[dict], None]] = []
         self.on_telem: list[Callable[[np.ndarray, np.ndarray], None]] = []
@@ -154,10 +157,22 @@ class StationClient:
             self.rx_bytes += len(data)
             for fr in self.dec.feed(data):
                 self.last_rx = time.monotonic()
+                self._count_lost(fr.seq)
                 try:
                     self._handle(fr)
                 except Exception:
                     log.exception("bad frame type %s", fr.type)
+
+    def _count_lost(self, seq: int) -> None:
+        """The stand numbers its packets; a jump means some didn't arrive."""
+        last = self._rx_seq
+        ahead = 1 if last is None else (seq - last) & 0xFFFF
+        if ahead > 0xFFF0:                   # overtaken on the way: it was counted as lost
+            self.lost_frames = max(0, self.lost_frames - 1)
+            return
+        if 1 < ahead < 5000:                 # more: the stand was restarted
+            self.lost_frames += ahead - 1
+        self._rx_seq = seq
 
     def _handle(self, fr: P.Frame) -> None:
         if fr.type == P.Msg.ACK:
@@ -175,6 +190,7 @@ class StationClient:
         elif fr.type == P.Msg.TELEM:
             t, d = P.unpack_telem(fr.body)
             self.telem_frames += 1
+            self.telem_samples += len(t)
             self._write_backup(t, d)
             for cb in self.on_telem:
                 cb(t, d)

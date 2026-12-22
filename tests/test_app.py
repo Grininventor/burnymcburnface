@@ -78,7 +78,7 @@ def test_ignition_page_fires_and_records_nothing(env):
     f = w.fire
     assert w.page == "ignition" and spin(lambda: f.cl.link_ok and f.big.text() == "SAFE")
     assert f.b_arm.isVisible() and not f.info.isVisible() and not f.b_rec.isVisible()
-    assert not f.glw.isVisible() and not f.b_arm.isEnabled()
+    assert not f.tabs.isVisible() and not f.b_arm.isEnabled()
     f.chk_clear.setChecked(True)
     spin(f.b_arm.isEnabled)
     f.b_arm.click()
@@ -100,8 +100,16 @@ def test_ignition_page_fires_and_records_nothing(env):
     # the station page is the same connection
     assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
     w.nav["station"].click()
-    assert w.fire is f and f.info.isVisible() and f.glw.isVisible() and f.b_rec.isVisible()
+    assert w.fire is f and f.tabs.isVisible() and f.value_cards[0].isVisible() and f.b_rec.isVisible()
     assert not f.chk_clear.isChecked()
+    # a finished run stays on the graphs, but its bar is not for the ignition page
+    f.rec_t, f.rec_d = [[0.0, 0.1]], [[[0.0] * len(f.chans)] * 2]
+    f.freeze_on_run("run_x.npz")
+    assert f.freeze_bar.isVisible()
+    w.go("ignition")
+    assert not f.freeze_bar.isVisible()
+    w.go("station")
+    assert f.freeze_bar.isVisible()
 
 
 def test_escape_aborts_and_closing_while_armed_aborts(env):
@@ -127,6 +135,8 @@ def test_daq_page_records_locally_and_switching_back(env):
     assert w.kind == "daq" and spin(lambda: w.fire.mode == "external")
     f = w.fire
     assert not f.b_fire.isVisible() and not f.b_abort.isVisible()
+    assert spin(lambda: [t.chan["name"] for t in f.tiles if t.isVisible()]
+                == [c["name"] for c in f.chans if c.get("plot", True)])
     local = w.node
     f.cl.command("rec_start", meta={"motor": "x"})
     assert spin(lambda: f.cl.status.get("rec"))
@@ -160,14 +170,19 @@ def test_settings_are_applied_and_remembered(env):
     w, node, spin, boxes, tmp = env
     w.go("station")
     f = w.fire
-    assert spin(lambda: "bar" in f.vals.text() and len(f.buf_t) > 50)
+    shown = lambda: " ".join(c.unit.text() for c in f.value_cards if c.isVisible())  # noqa: E731
+    assert spin(lambda: "bar" in shown() and len(f.buf_t) > 50)
+    f.tabs.setCurrentWidget(f.graph_all)
     s = w.settings_page.boxes
     s["units"].setCurrentIndex(1)
+    f.tabs.setCurrentIndex(0)
+    f.refresh()
+    assert shown() == "lbf psi"
+    f.tabs.setCurrentWidget(f.graph_all)
     f.update_plots()
-    assert "psi" in f.vals.text() and "lbf" in f.vals.text()
-    assert "lbf" in f.plots[0].getAxis("left").labelText
+    assert "lbf" in f.graph_all.plots[0].getAxis("left").labelText
     i = f.plot_idx[0]
-    x, y = f.curves[i].getOriginalDataset()
+    x, y = f.graph_all.curves[i].getOriginalDataset()
     assert y[-1] == pytest.approx(f.buf[i][-1] * 0.22481, rel=1e-3)
     assert f.info.throat.suffix() == " in" and w.analysis.info.throat.suffix() == " in"
     s["theme"].setCurrentIndex(2)
@@ -241,6 +256,8 @@ def test_shift_space_on_the_station_page_but_not_while_typing(env):
     w.activateWindow()
     f = w.fire
     assert spin(lambda: f.cl.link_ok and QtWidgets.QApplication.activeWindow() is w)
+    f.do_arm()                                                      # no test type yet
+    assert boxes.pop()[1] == "Test type" and f.info.type.isVisible()       # shows where
     f.info.type.setCurrentIndex(1)
     f.info.name.setFocus()
     f.do_arm()

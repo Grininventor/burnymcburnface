@@ -14,6 +14,7 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
 from . import units
+from .dashboard import LegendLine
 
 # line colours for a white background, and for a black one
 RED, BLUE, PURPLE, ORANGE, GREY = ((("#c0392b"), ("#ff6b5a")), ("#2471a3", "#5dade2"),
@@ -68,7 +69,7 @@ class Panel:
         axes = {k: LogAxis(k) for k in ("left", "bottom")} if log else None
         self.p = view.glw.addPlot(row=0, col=col, axisItems=axes)
         self.p.showGrid(x=True, y=True, alpha=0.3)
-        self.p.addLegend(offset=(-10, 10))
+        self.p.addLegend(offset=(-10, 10), sampleType=LegendLine)
         for side in ("left", "bottom"):
             self.p.getAxis(side).enableAutoSIPrefix(False)
         if not log:

@@ -222,21 +222,21 @@ def test_log_axis_has_round_ticks_within_a_decade(show, res):
 def test_new_data_is_at_two_thirds(tab):                               # noqa: F811
     for end in (3, 20, 100):
         feed(tab, 0 if end == 3 else end - 10, end)
-        lo, hi = tab.plots[0].viewRange()[0]
+        lo, hi = tab.graph_all.plots[0].viewRange()[0]
         assert (tab.buf_t[-1] - lo) / (hi - lo) == pytest.approx(2 / 3, abs=0.01)
     # zoomed or moved by hand, on either plot: left alone
-    for p in (tab.plots[0], tab.plots[-1]):
+    for p in (tab.graph_all.plots[0], tab.graph_all.plots[-1]):
         p.setXRange(92, 95, padding=0)
-        now = tab.plots[0].viewRange()[0]
+        now = tab.graph_all.plots[0].viewRange()[0]
         feed(tab, tab.buf_t[-1] + .02, tab.buf_t[-1] + 2)
-        assert tab.plots[0].viewRange()[0] == now
+        assert tab.graph_all.plots[0].viewRange()[0] == now
         p.vb.enableAutoRange()                                         # the "A" button
         feed(tab, tab.buf_t[-1] + .02, tab.buf_t[-1] + 2)
-        lo, hi = tab.plots[0].viewRange()[0]
+        lo, hi = tab.graph_all.plots[0].viewRange()[0]
         assert (tab.buf_t[-1] - lo) / (hi - lo) == pytest.approx(2 / 3, abs=0.01)
     tab.b_reset.click()
     feed(tab, 200, 203)
-    lo, hi = tab.plots[0].viewRange()[0]
+    lo, hi = tab.graph_all.plots[0].viewRange()[0]
     assert lo == pytest.approx(0, abs=0.01) and (2.98 - lo) / (hi - lo) == \
         pytest.approx(2 / 3, abs=0.01)
 
@@ -245,7 +245,7 @@ def test_finished_run_fills_the_graph(tab):                            # noqa: F
     tab.start_collecting()
     feed(tab, 10, 14)
     tab.freeze_on_run("run_x.npz")
-    for p in tab.plots:
+    for p in tab.graph_all.plots:
         p.vb.updateAutoRange()
-    lo, hi = tab.plots[0].viewRange()[0]
+    lo, hi = tab.graph_all.plots[0].viewRange()[0]
     assert lo == pytest.approx(10, abs=0.5) and hi == pytest.approx(14, abs=0.5)

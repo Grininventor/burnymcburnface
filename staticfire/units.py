@@ -36,10 +36,10 @@ def imperial() -> bool:
 
 def name(unit: str) -> str:
     """The unit something is shown in."""
+    if unit.lower() in ("degc", "°c"):
+        return "°F" if _imperial else "°C"
     if not _imperial:
         return unit
-    if unit.lower() in ("degc", "°c"):
-        return "°F"
     return _TO_IMPERIAL[unit][1] if unit in _TO_IMPERIAL else unit
 
 

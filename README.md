@@ -45,6 +45,16 @@ and Cf for each run.
 There is one connection at a time, opened when you choose a page. The menu locks while the
 stand is armed, so the page with ABORT can't be left.
 
+- The live page has the state, firing controls and event log on the left, on every tab, and:
+  - **Dashboard:** thrust, pressure and temperature in big figures with their peaks, a small
+    graph of thrust and pressure, every sensor, and the quality of the radio link.
+  - **Thrust, Pressure, Temperature:** one tab per kind of measurement, made from the
+    channels in the config file. **All graphs** shows them above each other.
+  - **Test setup and runs:** test data, sensors fitted, files on the stand computer.
+- A green sensor only means that values arrive and are within the input's range. An input with
+  nothing connected can look the same, so check the value itself.
+- Live peaks come from the radio data, which has fewer samples than the recording. The
+  analysis gives the exact peak.
 - Live graphs with the newest data at two thirds of the width. Zoom or drag them and they
   stay there; the **A** in a graph's lower left corner makes them follow again.
   **↺ Reset graphs** clears them and restarts their time at 0 (recordings are not affected).
@@ -696,6 +706,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/station_client.py` | station link logic: commands, live backup, downloads |
 | `staticfire/app.py` | the station window: side menu, home, settings, connections |
 | `staticfire/station.py` | the firing / live graph page and the analysis page |
+| `staticfire/dashboard.py` | big values, sensor tiles, link monitor and graphs of the live page |
 | `staticfire/plotview.py` | the interactive graphs of the Analysis page |
 | `staticfire/theme.py`, `units.py` | light and dark looks; metric / imperial display |
 | `staticfire/analysis.py` | performance analysis, plots, reports, `.eng` export |

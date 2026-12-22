@@ -7,11 +7,13 @@ from . import prefs
 
 LIGHT = {"bg": "#f3f5f8", "card": "#ffffff", "line": "#dbe1e8", "text": "#1c2733",
          "muted": "#66727f", "hover": "#e9eef4", "field": "#ffffff", "accent": "#e8590c",
-         "ok": "#1e8449", "bad": "#c0392b", "warn": "#a84300"}
-DARK = {"bg": "#14181d", "card": "#1d232a", "line": "#323b45", "text": "#e4e9ee",
-        "muted": "#94a1ae", "hover": "#2a323b", "field": "#161b20", "accent": "#ff7a2f",
-        "ok": "#4cc97e", "bad": "#ff7466", "warn": "#ffab5e"}
-NAV = "#111a24"                      # the side menu is dark in both
+         "ok": "#1e8449", "bad": "#c0392b", "warn": "#a84300",
+         # the side menu is dark in both
+         "nav": "#111a24", "nav_line": "#111a24", "nav_hover": "#1e2a38", "nav_on": "#2a3a4d"}
+DARK = {"bg": "#050607", "card": "#0d0f11", "line": "#2c3035", "text": "#f1f3f5",
+        "muted": "#949ba3", "hover": "#1c1f23", "field": "#0a0b0d", "accent": "#ff7a2f",
+        "ok": "#5fd39a", "bad": "#ff7466", "warn": "#ffab5e",
+        "nav": "#050607", "nav_line": "#2c3035", "nav_hover": "#16181b", "nav_on": "#2b2e32"}
 _now = LIGHT
 
 
@@ -46,7 +48,7 @@ def apply(app: QtWidgets.QApplication, choice: str) -> None:
     for role in (R.Text, R.WindowText, R.ButtonText):
         p.setColor(QtGui.QPalette.ColorGroup.Disabled, role, QtGui.QColor(t["muted"]))
     app.setPalette(p)
-    app.setStyleSheet(QSS % {**t, "nav": NAV, "tick": _tick()})
+    app.setStyleSheet(QSS % {**t, "tick": _tick()})
 
 
 def _tick() -> str:
@@ -87,19 +89,24 @@ QRadioButton::indicator:checked { border:5px solid %(accent)s; width:8px; height
               background:white; }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color:%(line)s; }
 QSplitter::handle { background:transparent; }
-#nav { background:%(nav)s; }
+#nav { background:%(nav)s; border:none; border-right:1px solid %(nav_line)s; }
 #nav QLabel { color:#8fa0b2; }
 #nav QLabel#brand { color:white; font-size:16px; font-weight:bold; }
 #nav QPushButton { background:transparent; color:#c3cfdb; border:none; border-radius:6px;
                    text-align:left; padding:9px 10px; font-size:14px; }
-#nav QPushButton:hover { background:#1e2a38; }
-#nav QPushButton:checked { background:#2a3a4d; color:white; font-weight:bold; }
+#nav QPushButton:hover { background:%(nav_hover)s; }
+#nav QPushButton:checked { background:%(nav_on)s; color:white; font-weight:bold;
+                   border-left:3px solid %(accent)s; }
 #nav QPushButton:disabled { color:#4d5c6c; }
 #card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; text-align:left; }
 #card:hover, #card:focus { border:2px solid %(accent)s; background:%(card)s; }
 #card QLabel { background:transparent; }
 QLabel#title { font-size:26px; font-weight:bold; }
 QLabel#cardtitle { font-size:18px; font-weight:bold; }
+#panel, #tile { background:%(card)s; border:1px solid %(line)s; border-radius:6px; }
+#panel QLabel, #tile QLabel { background:transparent; }
+#row { border:none; border-bottom:1px solid %(line)s; }
+QLabel#caption { color:%(muted)s; font-size:11px; font-weight:bold; }
 QLabel#muted { color:%(muted)s; }
 """
 

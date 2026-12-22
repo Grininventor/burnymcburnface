@@ -23,6 +23,7 @@ def tab(tmp_path, monkeypatch):
     client.start = lambda: None
     w = gui.MainWindow("config.example.toml")
     w._connected("radio", cfg, client)
+    w.fire.tabs.setCurrentWidget(w.fire.graph_all)
     yield w.fire
     w.close()
     w.deleteLater()
@@ -36,7 +37,7 @@ def feed(tab, t0, t1):
 
 
 def shown(tab):
-    return next(iter(tab.curves.values())).getOriginalDataset()
+    return next(iter(tab.graph_all.curves.values())).getOriginalDataset()
 
 
 def test_reset_restarts_the_time_at_zero(tab):
@@ -72,3 +73,104 @@ def test_stand_restart_goes_back_to_stand_time(tab):
     feed(tab, 902, 904)
     feed(tab, 1, 3)
     assert shown(tab)[0][0] == pytest.approx(1) and len(shown(tab)[0]) == 100
+
+
+def test_every_tab_shows_its_own_measurement(tab):
+    names = [tab.tabs.tabText(i) for i in range(tab.tabs.count())]
+    assert names == ["Dashboard", "Thrust", "Pressure", "All graphs", "Test setup and runs"]
+    feed(tab, 10, 14)
+    for i, chans in ((0, [0, 1]), (1, [0]), (2, [1]), (3, [0, 1])):
+        tab.tabs.setCurrentIndex(i)                     # draws at once, without new data
+        g = tab.tab_graph[tab.tabs.currentWidget()]
+        assert sorted(g.curves) == chans
+        for c in g.curves.values():
+            assert len(c.getOriginalDataset()[0]) == 200
+    # a finished run is on all of them, in the units chosen later too
+    from staticfire import units
+    tab.start_collecting()
+    feed(tab, 20, 22)
+    tab.freeze_on_run("run_x.npz")
+    try:
+        units.use("imperial")
+        tab.units_changed()
+        for i in range(4):
+            tab.tabs.setCurrentIndex(i)
+            c = next(iter(tab.tab_graph[tab.tabs.currentWidget()].curves.values()))
+            assert len(c.getOriginalDataset()[0]) == 100
+        assert tab.frozen_at is not None
+        y = tab.graph_all.curves[0].getOriginalDataset()[1]
+        assert y[0] == pytest.approx(20 * 0.22481, rel=1e-3)
+    finally:
+        units.use("metric")
+
+
+def test_peaks(tab):
+    n = len(tab.chans)
+    d = np.zeros((5, n))
+    d[2, 0], d[3, 0], d[:, 1] = 812.0, np.nan, np.nan
+    tab.on_telem(np.arange(5) / 50, d)
+    card = tab.value_cards[0]
+    card.show_values([3.0] * n, tab.peaks)
+    assert card.val.text() == "3.00" and card.peak.text() == "peak 812.0 N"
+    tab.value_cards[1].show_values([float("nan")] * n, tab.peaks)
+    assert tab.value_cards[1].val.text() == "\u2013"         # no value: never a 0
+    for reset in (tab.reset_graphs, tab.start_collecting):
+        tab.on_telem(np.arange(5) / 50, d)
+        reset()
+        assert np.isnan(tab.peaks).all()
+
+
+def test_sensor_tiles(tab):
+    from staticfire.dashboard import SensorTile
+    t = SensorTile({"name": "thrust", "unit": "N", "range_v": 10})
+    calib = {"scale": 500.0}
+    for v, err, check, text in ((12.0, False, False, "12.00 N"), (None, False, False, "no data"),
+                                (float("nan"), False, False, "no signal"),
+                                (4990.0, False, False, "at limit"),
+                                (-4990.0, False, False, "at limit"),
+                                (600.0, False, True, "check zero"),
+                                (12.0, True, False, "DAQ error")):
+        t.update_state(v, calib, err, check)
+        assert t.state.text() == "● " + text
+    tab.on_event({"event": "auto_tare", "check": ["thrust"], "t": 1})
+    assert tab.zero_check == {"thrust"}
+    tab.on_result("tare", {"msg": "ok"}, None)
+    assert not tab.zero_check
+
+
+def test_lost_packets_are_counted(tab):
+    cl = tab.cl
+    for seq in (65533, 65534, 65535, 0, 1, 4, 3, 5):    # wraps; 2 lost, 3 only late
+        cl._count_lost(seq)
+    assert cl.lost_frames == 1
+    cl._rx_seq = 40000
+    cl._count_lost(1)                                   # the stand restarted
+    cl._count_lost(2)
+    assert cl.lost_frames == 1
+
+
+def test_six_thermocouples(tmp_path, monkeypatch):
+    from PyQt6 import QtWidgets
+    from staticfire.config import load_config
+    from staticfire.dashboard import KINDS, LiveGraph, ValueCard, kind_of
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    ch = load_config("config.t7.example.toml")["channels"]
+    idx = {k: [i for i, c in enumerate(ch) if kind_of(c) == k] for k in KINDS}
+    assert [len(idx[k]) for k in KINDS] == [1, 2, 6, 1]
+    vals = [float(i) for i in range(len(ch))]
+    peaks = np.array(vals) * 2
+    card = ValueCard("Temperature", ch, idx["temperature"])
+    card.show_values(vals, peaks)
+    hot = idx["temperature"][-1]
+    assert float(card.val.text()) == hot and card.peak.text().startswith(f"peak {2 * hot}")
+    vals[hot] = float("nan")                            # one broken: the next hottest
+    card.show_values(vals, peaks)
+    assert float(card.val.text()) == hot - 1
+    card.pick.setCurrentIndex(1)
+    card.show_values(vals, peaks)
+    assert float(card.val.text()) == idx["temperature"][0]
+    g = LiveGraph(ch, [i for i, c in enumerate(ch) if c.get("plot", True)], overview=True)
+    assert sorted(g.curves) == sorted(idx["thrust"] + idx["pressure"]) and len(g.plots) == 1
+    for w in (card, g):
+        w.deleteLater()
+    app.processEvents()

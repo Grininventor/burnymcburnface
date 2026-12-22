@@ -12,11 +12,12 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
-import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
+from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, SensorTile, ValueCard,
+                        caption, kind_of, panel, set_style, set_text)
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
@@ -30,8 +31,6 @@ STATE_COLORS = {
     "FIRING": "#c0392b", "POSTFIRE": "#7d3c98", "NO LINK": "#566573",
     "WAITING": "#ba4a00",
 }
-PLOT_COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
-               "#95a5a6"]
 
 
 class Bridge(QtCore.QObject):
@@ -50,26 +49,19 @@ def big_button(text: str, color: str, height: int = 48) -> QtWidgets.QPushButton
     return b
 
 
-def style_button(b: QtWidgets.QPushButton, color: str, disabled_color: str = "#7f8c8d") -> None:
+def style_button(b: QtWidgets.QPushButton, color: str, disabled_color: str = "",
+                 border: str = "none") -> None:
     """Restyle only when the colour changes (setStyleSheet is expensive)."""
-    key = (color, disabled_color)
+    text = "#eee" if disabled_color else theme.c("muted")
+    disabled_color = disabled_color or theme.c("hover")
+    key = (color, disabled_color, text, border)
     if getattr(b, "_style_key", None) == key:
         return
     b._style_key = key
     b.setStyleSheet(
         f"QPushButton{{background:{color};color:white;font-weight:bold;font-size:15px;"
-        f"border-radius:6px}} QPushButton:disabled{{background:{disabled_color};color:#eee}}")
-
-
-def set_text(w, text: str) -> None:
-    if w.text() != text:
-        w.setText(text)
-
-
-def set_style(w, css: str) -> None:
-    if getattr(w, "_css", None) != css:
-        w._css = css
-        w.setStyleSheet(css)
+        f"border:{border};border-radius:6px}} "
+        f"QPushButton:disabled{{background:{disabled_color};color:{text}}}")
 
 
 # =================================================================== firing and live data
@@ -93,57 +85,46 @@ class FiringPage(QtWidgets.QWidget):
         self._last_seen_run = None
         self._pending: dict[str, int] = {}
 
+        self.peaks = np.full(len(self.chans), np.nan)     # since the graphs or a test started
+        self.zero_check: set = set()      # channels whose zero was far off at the last tare
+        # left: state, controls and log, the same on every tab, so ABORT is always there.
+        # right: status strip, then the tabs
         root = QtWidgets.QHBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
-        self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
-        root.addWidget(self.split)
-        # left column: status pinned at the top, record/firing buttons pinned at
-        # the bottom (ABORT must never scroll out of view); in between, the
-        # motor info, sensors and log scroll on short screens
-        left_outer = QtWidgets.QWidget()
-        lo = QtWidgets.QVBoxLayout(left_outer)
-        lo.setContentsMargins(0, 0, 6, 0)
-        top = QtWidgets.QVBoxLayout()
-        lo.addLayout(top)
+        root.setSpacing(12)
         left_w = QtWidgets.QWidget()
-        left = QtWidgets.QVBoxLayout(left_w)
-        left.setContentsMargins(0, 0, 0, 0)
-        self.left_scroll = QtWidgets.QScrollArea()
-        self.left_scroll.setWidgetResizable(True)
-        self.left_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        self.left_scroll.setHorizontalScrollBarPolicy(
-            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.left_scroll.setWidget(left_w)
-        lo.addWidget(self.left_scroll, 1)
-        bottom = QtWidgets.QVBoxLayout()
-        lo.addLayout(bottom)
-        self.split.addWidget(left_outer)
+        left_w.setFixedWidth(340)
+        bottom = QtWidgets.QVBoxLayout(left_w)
+        bottom.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(left_w)
 
-        # ---- status header
+        # ---- status
         self.state_lbl = QtWidgets.QLabel("NO LINK")
         self.state_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.state_lbl.setMinimumHeight(64)
-        self.state_lbl.setMinimumWidth(330)
-        top.addWidget(self.state_lbl)
-        grid = QtWidgets.QGridLayout()
-        self.link_lbl = QtWidgets.QLabel()
-        self.cont_lbl = QtWidgets.QLabel()
-        self.rec_lbl = QtWidgets.QLabel()
-        self.ign_lbl = QtWidgets.QLabel()
-        for i, (k, w) in enumerate([("Radio", self.link_lbl), ("Igniter continuity", self.cont_lbl),
-                                    ("Recording", self.rec_lbl), ("Fire output", self.ign_lbl)]):
-            grid.addWidget(QtWidgets.QLabel(k + ":"), i, 0)
-            grid.addWidget(w, i, 1)
-        top.addLayout(grid)
-        self.vals = QtWidgets.QLabel()
-        mono = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
-        mono.setPixelSize(13)
-        self.vals.setFont(mono)
-        top.addWidget(self.vals)
+        self.state_lbl.setFixedHeight(84)
+        bottom.addWidget(self.state_lbl)
+        self.strip = panel()
+        sh = QtWidgets.QHBoxLayout(self.strip)
+        sh.setContentsMargins(2, 0, 2, 0)
+        sh.setSpacing(0)
+        self.link_name = "T7" if main.kind == "daq" else "Radio"
+        self.cells = {}
+        for key, text in (("test", "Test"), ("link", self.link_name), ("cont", "Igniter"),
+                          ("ign", "Fire output"), ("rec", "Recording"), ("run", "Last run")):
+            self.cells[key] = cell = HeaderCell(text)
+            sh.addWidget(cell, 1)
 
         # ---- test info: static fire or BATES characterisation burn
+        setup = QtWidgets.QWidget()
+        sc = QtWidgets.QHBoxLayout(setup)
+        sc.setContentsMargins(0, 8, 0, 0)
+        sc.setSpacing(16)
+        left, side = QtWidgets.QVBoxLayout(), QtWidgets.QVBoxLayout()
+        sc.addLayout(left, 1)
+        sc.addLayout(side, 1)
         self.info = TestInfoForm(require_choice=True)
         left.addWidget(self.info)
+        left.addStretch(1)
 
         # ---- sensor selection (channels with more than one sensor in [sensors])
         self.sensor_boxes: dict[str, QtWidgets.QComboBox] = {}
@@ -160,7 +141,7 @@ class FiringPage(QtWidgets.QWidget):
                     lambda name, ch=c["name"]: self.set_sensor(ch, name))
                 sf.addRow(c["name"], cb)
                 self.sensor_boxes[c["name"]] = cb
-            left.addWidget(sbx)
+            side.addWidget(sbx)
 
         # ---- controls
         self.b_tare = QtWidgets.QPushButton("Tare sensors")
@@ -216,6 +197,7 @@ class FiringPage(QtWidgets.QWidget):
         row.addWidget(self.b_fire)
         sl.addLayout(row)
         self.b_abort = big_button("ABORT / DISARM   [Esc]", "#17202a", 64)
+        style_button(self.b_abort, "#17202a", border="2px solid #8a93a0")
         sl.addWidget(self.b_abort)
         self.ext_note = QtWidgets.QLabel()
         self.ext_note.setWordWrap(True)
@@ -227,25 +209,14 @@ class FiringPage(QtWidgets.QWidget):
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
-        self.log.setMinimumHeight(70)
-        left.addWidget(self.log, 1)
+        self.log.setMinimumHeight(60)
+        bottom.addWidget(caption("Event log"))
+        bottom.addWidget(self.log, 1)
 
-        # ---- right: plots + runs
-        self.right = QtWidgets.QStackedWidget()
-        self.split.addWidget(self.right)
-        right_w = QtWidgets.QWidget()
-        right = QtWidgets.QVBoxLayout(right_w)
-        right.setContentsMargins(6, 0, 0, 0)
-        self.right.addWidget(right_w)
-        self.right.addWidget(self._ignition_panel())
-        self.split.setStretchFactor(0, 0)
-        self.split.setStretchFactor(1, 1)
-        self.split.setCollapsible(1, False)
-        self.countdown_lbl = QtWidgets.QLabel("")
-        self.countdown_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.countdown_lbl.setStyleSheet("font-size:44px;font-weight:bold;color:#c0392b")
-        self.countdown_lbl.hide()
-        right.addWidget(self.countdown_lbl)
+        # ---- right: status strip, then the tabs, or the big panel for ignition only
+        right = QtWidgets.QVBoxLayout()
+        root.addLayout(right, 1)
+        right.addWidget(self.strip)
         self.freeze_bar = QtWidgets.QWidget()
         self.freeze_bar.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         fb = QtWidgets.QHBoxLayout(self.freeze_bar)
@@ -259,68 +230,54 @@ class FiringPage(QtWidgets.QWidget):
         fb.addWidget(self.b_live)
         self.freeze_bar.hide()
         right.addWidget(self.freeze_bar)
-        # 1 px antialiased lines: ~100x faster to draw than 2 px (measured)
-        pg.setConfigOptions(antialias=True)
-        self.glw = pg.GraphicsLayoutWidget()
-        area = QtWidgets.QGridLayout()
-        area.addWidget(self.glw, 0, 0)
+        self.right = QtWidgets.QStackedWidget()
+        right.addWidget(self.right, 1)
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.tabBar().setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.right.addWidget(self.tabs)
+        self.right.addWidget(self._ignition_panel())
         self.b_reset = QtWidgets.QPushButton("↺ Reset graphs")
-        self.b_reset.setToolTip("Clear the live graphs and restart their time at 0.\n"
+        self.b_reset.setToolTip("Clear the live graphs and peaks and restart their time at 0.\n"
                                 "Recordings are not affected")
         self.b_reset.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self.b_reset.setStyleSheet("background:#2c3e50;color:white;border-radius:4px;"
-                                   "padding:3px 10px;margin:3px")
-        area.addWidget(self.b_reset, 0, 0, QtCore.Qt.AlignmentFlag.AlignRight
-                       | QtCore.Qt.AlignmentFlag.AlignBottom)      # beside the time label
-        right.addLayout(area, 1)
-        self.curves = {}
-        self.plots = []
-        self.plot_names = []              # (plot, name, unit)
-        first = None
-        groups: dict = {}                 # plot_group -> its shared plot
-        for k, i in enumerate(self.plot_idx):
-            c = self.chans[i]
-            group = c.get("plot_group", "")
-            if group in groups:
-                p = groups[group]
-                k = len(p.listDataItems())     # distinct colors within the shared plot
-                self.curves[i] = p.plot(name=c["name"], skipFiniteCheck=True, pen=pg.mkPen(
-                    PLOT_COLORS[k % len(PLOT_COLORS)], width=1))
-                continue
-            p = self.glw.addPlot(row=len(self.plots), col=0)
-            if group:
-                groups[group] = p
-                k = 0
-                p.addLegend(offset=(10, 5))
-            p.showGrid(x=True, y=True, alpha=0.3)
-            p.setLabel("left", f"{group or c['name']} [{units.name(c.get('unit', ''))}]")
-            self.plot_names.append((p, group or c["name"], c.get("unit", "")))
-            p.getAxis("left").enableAutoSIPrefix(False)
-            self.plots.append(p)
-            if first is None:
-                first = p
-            else:
-                p.setXLink(first)
-            p.setClipToView(True)
-            p.setDownsampling(auto=True, mode="peak")
-            self.curves[i] = p.plot(pen=pg.mkPen(PLOT_COLORS[k % len(PLOT_COLORS)], width=1),
-                                    name=c["name"], skipFiniteCheck=True)
-        if first is not None:
-            self.plots[-1].setLabel("bottom", "stand time [s]")
+        self.tabs.setCornerWidget(self.b_reset)
+
+        self.graphs: list[LiveGraph] = []
+        self.tab_graph: dict = {}         # tab page -> its graph
+        self.value_cards: list[ValueCard] = []
+        self.tabs.addTab(self._dashboard(), "Dashboard")
+        for kind, title in KINDS.items():
+            idx = [i for i in self.plot_idx if kind_of(self.chans[i]) == kind]
+            if idx:
+                self.tabs.addTab(self._measurement(idx), title)
+        self.graph_all = LiveGraph(self.chans, self.plot_idx)
+        self._add_graph(self.graph_all, self.graph_all)
+        self.tabs.addTab(self.graph_all, "All graphs")
+        self.setup_tab = scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(setup)
+        self.tabs.addTab(scroll, "Test setup and runs")
+        self.tabs.currentChanged.connect(self.tab_changed)
 
         rbox = QtWidgets.QGroupBox("Runs on the stand computer")
-        rl = QtWidgets.QHBoxLayout(rbox)
+        rl = QtWidgets.QGridLayout(rbox)
         self.runs = QtWidgets.QComboBox()
-        self.runs.setMinimumWidth(200)
         self.b_refresh = QtWidgets.QPushButton("Refresh")
-        self.b_dl = QtWidgets.QPushButton("Download over radio")
-        self.chk_auto = QtWidgets.QCheckBox("Auto download + analyse after test")
+        self.b_dl = QtWidgets.QPushButton("Download and save here")
+        self.chk_auto = QtWidgets.QCheckBox("Download and analyse after each test")
         self.chk_auto.setChecked(True)
         self.prog = QtWidgets.QProgressBar()
-        self.prog.setMaximumWidth(160)
-        for w in (self.runs, self.b_refresh, self.b_dl, self.prog, self.chk_auto):
-            rl.addWidget(w)
-        right.addWidget(rbox)
+        rl.addWidget(self.runs, 0, 0)
+        rl.addWidget(self.b_refresh, 0, 1)
+        rl.addWidget(self.b_dl, 1, 0)
+        rl.addWidget(self.prog, 1, 1)
+        rl.addWidget(self.chk_auto, 2, 0, 1, 2)
+        rl.setColumnStretch(0, 1)
+        side.addWidget(rbox)
+        side.addStretch(1)
 
         # ---- wiring
         self.b_tare.clicked.connect(lambda: (self.go_live(), self.run_cmd(
@@ -340,10 +297,6 @@ class FiringPage(QtWidgets.QWidget):
         self.br.result.connect(self.on_result)
         self.br.progress.connect(self.on_progress)
 
-        sb = self.left_scroll.verticalScrollBar().sizeHint().width()
-        self.left_scroll.setMinimumWidth(left_w.minimumSizeHint().width() + sb + 4)
-        self.left_scroll.setMinimumHeight(120)
-
         self.voice = main.voice
         self.caller = CountdownCaller(int(max(self.cd_buttons)), self.voice.lead)
         self.last_link = None
@@ -358,7 +311,7 @@ class FiringPage(QtWidgets.QWidget):
         self.shown_from: float | None = None
         self.burnt = False
         self.frozen_at: float | None = None
-        self.x_set: list | None = None    # time range we gave the graphs; other = user zoomed
+        self.run_shown: tuple | None = None    # (t, values) of the finished run on screen
         self.t_zero = 0.0                 # stand time shown as 0 on the graphs
         self.zero_next = False            # the next sample received becomes 0
 
@@ -369,6 +322,72 @@ class FiringPage(QtWidgets.QWidget):
         self.voice_timer = QtCore.QTimer(self, interval=10, timeout=self.voice_tick)
         self.voice_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.refresh()
+
+    def _add_graph(self, page, graph: LiveGraph) -> None:
+        self.graphs.append(graph)
+        self.tab_graph[page] = graph
+
+    def _dashboard(self) -> QtWidgets.QWidget:
+        page = QtWidgets.QWidget()
+        grid = QtWidgets.QGridLayout(page)
+        grid.setContentsMargins(0, 10, 0, 0)
+        grid.setSpacing(12)
+        cards = QtWidgets.QHBoxLayout()
+        cards.setSpacing(12)
+        for kind in ("thrust", "pressure", "temperature"):
+            idx = [i for i in self.plot_idx if kind_of(self.chans[i]) == kind]
+            if idx:
+                card = ValueCard(KINDS[kind], self.chans, idx)
+                self.value_cards.append(card)
+                cards.addWidget(card, 1)
+        grid.addLayout(cards, 0, 0)
+        g = LiveGraph(self.chans, self.plot_idx, overview=True)
+        g.setMinimumHeight(140)
+        self._add_graph(page, g)
+        grid.addWidget(g, 1, 0)
+        box = panel()
+        bl = QtWidgets.QVBoxLayout(box)
+        bl.setContentsMargins(16, 10, 16, 12)
+        bl.addWidget(caption("Sensors"))
+        tiles = QtWidgets.QGridLayout()
+        tiles.setSpacing(8)
+        bl.addLayout(tiles)
+        self.tiles = [SensorTile(c) for c in self.chans]
+        for k, tile in enumerate(self.tiles):
+            tiles.addWidget(tile, k // 7, k % 7)
+        grid.addWidget(box, 2, 0, 1, 2)
+        self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
+        self.monitor.setFixedWidth(200)
+        grid.addWidget(self.monitor, 0, 1, 2, 1)
+        grid.setRowStretch(1, 1)
+        grid.setColumnStretch(0, 1)
+        return page
+
+    def _measurement(self, idx: list[int]) -> QtWidgets.QWidget:
+        """The tab of one kind of measurement: every channel's value above their graphs."""
+        page = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(page)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(12)
+        cards = QtWidgets.QGridLayout()
+        cards.setSpacing(12)
+        for k, i in enumerate(idx):
+            card = ValueCard(self.chans[i]["name"], self.chans, [i], big=len(idx) < 3)
+            self.value_cards.append(card)
+            cards.addWidget(card, k // 3, k % 3)
+        lay.addLayout(cards)
+        g = LiveGraph(self.chans, idx)
+        self._add_graph(page, g)
+        lay.addWidget(g, 1)
+        return page
+
+    def tab_changed(self, *_) -> None:
+        """Only the graph on screen is drawn, so a tab catches up when it is opened."""
+        self.plot_dirty = True
+        self.update_plots()
+
+    def show_setup(self) -> None:
+        self.tabs.setCurrentWidget(self.setup_tab)
 
     def _ignition_panel(self) -> QtWidgets.QWidget:
         """Shown instead of the graphs for ignition only: readable from a distance."""
@@ -399,9 +418,8 @@ class FiringPage(QtWidgets.QWidget):
         self.b_instant.setVisible(not on)
         self.cd_buttons[self.cfg["safety"]["countdown_s"]].setChecked(True)   # never instant
         self.right.setCurrentIndex(0 if on else 1)
-        for w in (self.info, self.sensor_box, self.vals, self.b_tare):
-            if w is not None:
-                w.setVisible(on)
+        self.b_tare.setVisible(on)
+        self.freeze_bar.setVisible(on and self.frozen_at is not None)
         self.apply_mode(self.mode or "internal", say=False)
         self.refresh()
 
@@ -412,20 +430,14 @@ class FiringPage(QtWidgets.QWidget):
         QtWidgets.QApplication.instance().removeEventFilter(self)
 
     def set_graph_colours(self, white: bool) -> None:
-        self.glw.setBackground("w" if white else "k")
-        for p in self.plots:
-            for side in ("left", "bottom"):
-                ax = p.getAxis(side)
-                ax.setPen("#555" if white else "#969696")
-                ax.setTextPen("#222" if white else "#b4b4b4")
+        for g in self.graphs:
+            g.set_white(white)
 
     def units_changed(self) -> None:
-        for p, name, unit in self.plot_names:
-            p.setLabel("left", f"{name} [{units.name(unit)}]")
-        self.go_live()                        # a paused graph was drawn in the old units
+        for g in self.graphs:
+            g.units_changed()
         self.plot_dirty = True
-        for p in self.plots:
-            p.enableAutoRange()
+        self.update_plots()
         self.refresh()
 
     def on_progress(self, a: int, b: int) -> None:
@@ -497,7 +509,8 @@ class FiringPage(QtWidgets.QWidget):
         if not meta["test_type"]:
             QtWidgets.QMessageBox.warning(
                 self, "Test type", "Choose the test type first (static fire or "
-                "characterisation burn) in the test info.")
+                "characterisation burn) in the test setup.")
+            self.show_setup()
             return
         probs = self.info.problems()
         if probs:
@@ -614,6 +627,9 @@ class FiringPage(QtWidgets.QWidget):
             if tag.endswith("+analyse"):
                 self.main.show_run(str(val))
         else:
+            if tag == "tare":
+                self.zero_check = set()
+                self.reset_peaks()
             self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
 
     def on_status(self, st: dict):
@@ -638,14 +654,19 @@ class FiringPage(QtWidgets.QWidget):
         if self.buf_t and t[0] < self.buf_t[-1] - 5:      # the stand was restarted
             self.clear_graphs()
             self.t_zero = 0.0
-            self.plots[-1].setLabel("bottom", "stand time [s]")
+            for g in self.graphs:
+                g.set_time_label("stand time [s]")
         if self.zero_next:
             self.zero_next = False
             self.t_zero = float(t[0])
-            self.plots[-1].setLabel("bottom", "time since reset [s]")
+            for g in self.graphs:
+                g.set_time_label("time since reset [s]")
         self.buf_t.extend(t.tolist())
         for j in range(d.shape[1]):
             self.buf[j].extend(d[:, j].tolist())
+        n = min(d.shape[1], len(self.peaks))
+        if len(d):
+            self.peaks[:n] = np.fmax(self.peaks[:n], np.fmax.reduce(d[:, :n], axis=0))
         if self.collecting or (self.cl.status.get("rec") and self.frozen_at is None):
             self.collecting = True
             self.rec_t.append(np.asarray(t, float))
@@ -658,6 +679,10 @@ class FiringPage(QtWidgets.QWidget):
         self.collecting = True
         self.rec_t, self.rec_d = [], []
         self.shown_from = None
+        self.reset_peaks()
+
+    def reset_peaks(self) -> None:
+        self.peaks[:] = np.nan
 
     def freeze_on_run(self, name: str):
         """Recording ended: stop scrolling and show the whole recording."""
@@ -670,40 +695,39 @@ class FiringPage(QtWidgets.QWidget):
         if self.shown_from is not None and np.any(t >= self.shown_from):
             t, d = t[t >= self.shown_from], d[t >= self.shown_from]    # as in the saved file
         self.shown_from = None
-        for i, curve in self.curves.items():
-            if i < d.shape[1]:
-                curve.setData(t - self.t_zero,
-                              units.value(d[:, i], self.chans[i].get("unit", "")))
-        for p in self.plots:
-            p.enableAutoRange()
+        self.run_shown = (t - self.t_zero, d.T)
+        for g in self.graphs:
+            g.draw(*self.run_shown, follow=False)
+            g.auto_range()
         self.frozen_at = time.monotonic()
         self.freeze_lbl.setText(f"Showing {name.removesuffix('.npz')}  "
                                 f"({t[-1] - t[0]:.1f} s).  Live view paused.")
-        self.freeze_bar.show()
+        self.freeze_bar.setVisible(self.record)
 
     def go_live(self):
         if self.frozen_at is None:
             return
-        self.frozen_at = None
+        self.frozen_at = self.run_shown = None
         self.freeze_bar.hide()
-        for p in self.plots:
-            p.enableAutoRange()
+        for g in self.graphs:
+            g.auto_range()
         self.plot_dirty = True
 
     def clear_graphs(self):
         self.buf_t.clear()
         for b in self.buf:
             b.clear()
-        for curve in self.curves.values():
-            curve.setData([], [])
+        for g in self.graphs:
+            g.clear_curves()
+        self.reset_peaks()
 
     def reset_graphs(self):
         """Only what is drawn: a recording in progress carries on untouched."""
         self.go_live()
         self.clear_graphs()
         self.zero_next = True
-        for p in self.plots:
-            p.enableAutoRange()           # also undoes a zoom made with the mouse
+        for g in self.graphs:
+            g.auto_range()
 
     def voice_tick(self):
         if self.state != "COUNTDOWN" and "ignition" in self.caller.said or \
@@ -714,33 +738,16 @@ class FiringPage(QtWidgets.QWidget):
             self.voice.speak(word)
 
     def update_plots(self):
-        if self.frozen_at is not None or not self.plot_dirty or not self.buf_t:
+        graph = self.tab_graph.get(self.tabs.currentWidget())
+        if graph is None or not self.plot_dirty:
             return
-        self.plot_dirty = False
-        t = np.fromiter(self.buf_t, float) - self.t_zero
-        for i, curve in self.curves.items():
-            y = np.fromiter(self.buf[i], float)
-            m = min(len(t), len(y))
-            curve.setData(t[-m:], units.value(y[-m:], self.chans[i].get("unit", "")))
-        self.scroll_plots(float(t[0]), float(t[-1]))
-
-    NEWEST_AT = 2 / 3                     # where on the graph the newest data is drawn
-
-    def scroll_plots(self, first: float, last: float) -> None:
-        """Keep the newest data at two thirds of the width, unless the user zoomed or moved
-        the graph; "A" in its corner (or View All) makes it follow again."""
-        if not self.plots:
-            return
-        vb = self.plots[0].vb
-        auto = any(p.vb.autoRangeEnabled()[0] for p in self.plots)
-        if not auto and self.x_set is not None:
-            now, width = vb.viewRange()[0], self.x_set[1] - self.x_set[0]
-            if max(abs(a - b) for a, b in zip(now, self.x_set)) > 1e-3 * width:
-                return
-        self.x_set = [first, first + max(last - first, 1.0) / self.NEWEST_AT]
-        for p in self.plots:
-            p.vb.disableAutoRange(axis="x")
-        vb.setXRange(*self.x_set, padding=0)
+        if self.run_shown is not None:
+            self.plot_dirty = False
+            graph.draw(*self.run_shown, follow=False)      # e.g. in other units now
+        elif self.buf_t and self.record:
+            self.plot_dirty = False
+            graph.draw(np.fromiter(self.buf_t, float) - self.t_zero,
+                       [np.fromiter(b, float) for b in self.buf], follow=True)
 
     def on_event(self, ev: dict):
         e = ev.get("event")
@@ -750,6 +757,9 @@ class FiringPage(QtWidgets.QWidget):
         if e in ("ignition", "thrust_detected") and self.shown_from is None \
                 and self.collecting and pre > 0 and ev.get("t") is not None:
             self.shown_from = ev["t"] - (pre if e == "ignition" else max(pre, 5.0))
+        if e == "auto_tare":
+            self.zero_check = set(ev.get("check") or [])
+            self.reset_peaks()             # they were measured from the old zero
         if e == "auto_tare" and ev.get("check"):
             self.say(f"CHECK {', '.join(ev['check'])}: the zero is over 10 % of the "
                      "sensor's range. Something loaded, or a wiring fault?")
@@ -838,27 +848,16 @@ class FiringPage(QtWidgets.QWidget):
         if state == "WAITING" and "wait_left" in st:
             extra = (f"<br><span style='font-size:12px'>for ignition; recording stops in "
                      f"{st['wait_left']} s</span>")
-        set_text(self.state_lbl, f"{state}{' (SIM)' if st.get('sim') else ''}{extra}")
+        big = state
+        if state == "COUNTDOWN":
+            rem = self.caller.remaining(time.monotonic())
+            big = f"T - {max(0.0, st.get('countdown', 0) if rem is None else rem):.1f}"
+        set_text(self.state_lbl, f"{big}{' (SIM)' if st.get('sim') else ''}{extra}")
         set_style(self.state_lbl, f"background:{col};color:white;font-size:28px;"
                                   "font-weight:bold;border-radius:8px")
-        age = self.cl.link_age
-        set_text(self.link_lbl,
-                 f"<b style='color:{theme.c('ok' if link else 'bad')}'>"
-                 f"{'OK' if link else 'LOST'}</b> ({'-' if age == float('inf') else f'{age:.1f} s'}"
-                 f", bad frames {self.cl.dec.bad_frames})")
-        cont = st.get("cont")
-        set_text(self.cont_lbl, "n/a" if cont is None or not link else
-                 (f"<b style='color:{theme.c('ok')}'>OK</b>" if cont
-                  else f"<b style='color:{theme.c('bad')}'>OPEN</b>"))
         rec = st.get("rec") if link else ""
         rec_s = st.get("rec_s", 0)
-        if st.get("daq_err"):
-            set_text(self.rec_lbl, f"<b style='color:{theme.c('bad')}'>DAQ ERROR: {st['daq_err']}</b>")
-        else:
-            set_text(self.rec_lbl, f"<b style='color:{theme.c('bad')}'>● {rec} ({rec_s} s)</b>"
-                     if rec else "off" if self.record else "off (ignition only)")
-        set_text(self.ign_lbl, "none (external system)" if mode == "external" else
-                 f"<b style='color:{theme.c('bad')}'>ENERGISED</b>" if st.get("ign") else "off")
+        self.update_strip(st, link, mode, rec, rec_s)
 
         # something new started (here or elsewhere): back to live. Status can lag
         # the run_saved event a little, hence the 2 s grace.
@@ -913,15 +912,6 @@ class FiringPage(QtWidgets.QWidget):
                 cb.blockSignals(False)
         self.b_dl.setEnabled(safe and not self.downloading)
         self.b_refresh.setEnabled(safe)
-        if state in ("COUNTDOWN", "FIRING"):
-            self.countdown_lbl.show()
-            rem = self.caller.remaining(time.monotonic())
-            if rem is None:
-                rem = st.get("countdown", 0)
-            set_text(self.countdown_lbl, f"T - {max(0.0, rem):.1f}" if state == "COUNTDOWN"
-                     else "IGNITION")
-        else:
-            self.countdown_lbl.hide()
         # after every completed test, make the operator re-confirm the range
         last = st.get("last_run")
         if last and self._last_seen_run not in (None, last):
@@ -929,12 +919,51 @@ class FiringPage(QtWidgets.QWidget):
         if last:
             self._last_seen_run = last
 
-        vals = st.get("vals") or []
-        set_text(self.vals, "\n".join(
-            f"{c['name']:<12}{units.value(v, c.get('unit', '')):>10.2f} "
-            f"{units.name(c.get('unit', ''))}" for c, v in zip(self.chans, vals)))
+        vals = (st.get("vals") or []) if link else []
+        for card in self.value_cards:
+            if card.isVisible():
+                card.show_values(vals, self.peaks)
+        if self.monitor.isVisible():
+            for k, (c, tile) in enumerate(zip(self.chans, self.tiles)):
+                # e.g. igniter continuity: not wired when another system fires
+                tile.setVisible(mode != "external" or c.get("plot", True))
+                name = stand_sensors.get(c["name"], "")
+                calib = {**c, **self.cfg.get("sensors", {}).get(name, {}), "label": name}
+                tile.update_state(vals[k] if k < len(vals) else None, calib,
+                                  bool(st.get("daq_err")), c["name"] in self.zero_check)
+        self.monitor.refresh(self.cl)
         if not self.record:
             self.update_ignition_panel(state, st, col)
+
+    def update_strip(self, st: dict, link: bool, mode: str, rec: str, rec_s: float) -> None:
+        cell = self.cells
+        for key, on in (("test", self.record), ("run", self.record),
+                        ("cont", mode != "external"), ("ign", mode != "external")):
+            cell[key].setVisible(on)
+        kind = self.info.test_type()
+        if kind:
+            cell["test"].set(self.info.name.text().strip() or
+                             ("Characterisation" if kind == "bates" else "Static fire"))
+        else:
+            cell["test"].set("choose type", "warn")
+        cell["link"].set("OK" if link else "NO LINK", "ok" if link else "bad", True)
+        cont = st.get("cont")
+        if cont is None or not link:
+            cell["cont"].set("–", "muted")
+        else:
+            cell["cont"].set("OK" if cont else "OPEN", "ok" if cont else "bad", True)
+        if not link:
+            cell["ign"].set("–", "muted")
+        else:
+            cell["ign"].set("ON" if st.get("ign") else "off",
+                            "bad" if st.get("ign") else "text", bool(st.get("ign")))
+        if link and st.get("daq_err"):
+            cell["rec"].set(f"DAQ ERROR: {st['daq_err']}", "bad", True)
+        elif rec:
+            cell["rec"].set(f"{rec_s:.0f} s", "bad", True)
+        else:
+            cell["rec"].set("off")
+        cell["run"].set((st.get("last_run") or "none").removeprefix("run_").removesuffix(".npz"))
 
     def update_ignition_panel(self, state: str, st: dict, col: str) -> None:
         size, big, sub = 72, state, ""
