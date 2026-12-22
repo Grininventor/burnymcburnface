@@ -429,7 +429,7 @@ class SimDaq:
         for j, c in enumerate(self.chans):
             if c["name"] == self.thrust_name:
                 eng = thrust + self.rng.normal(0, 0.6, t.size) + 2.0   # 2 N preload
-            elif c["name"] == self.pressure_name:
+            elif c["name"] == self.pressure_name or c.get("unit") == "bar":
                 eng = thrust / self.cf_at / 1e5 + self.rng.normal(0, 0.15, t.size)  # bar
             elif c["name"] == self.sense_name:      # igniter voltage via a divider
                 out[:, j] = np.where((tf >= 0) & (tf < pulse), 3.9, 0.0) \

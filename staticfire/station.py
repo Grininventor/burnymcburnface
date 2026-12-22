@@ -229,11 +229,23 @@ class TestTab(QtWidgets.QWidget):
         self.curves = {}
         self.plots = []
         first = None
+        groups: dict = {}                 # plot_group -> its shared plot
         for k, i in enumerate(self.plot_idx):
             c = self.chans[i]
-            p = self.glw.addPlot(row=k, col=0)
+            group = c.get("plot_group", "")
+            if group in groups:
+                p = groups[group]
+                k = len(p.listDataItems())     # distinct colors within the shared plot
+                self.curves[i] = p.plot(name=c["name"], skipFiniteCheck=True, pen=pg.mkPen(
+                    PLOT_COLORS[k % len(PLOT_COLORS)], width=1))
+                continue
+            p = self.glw.addPlot(row=len(self.plots), col=0)
+            if group:
+                groups[group] = p
+                k = 0
+                p.addLegend(offset=(10, 5))
             p.showGrid(x=True, y=True, alpha=0.3)
-            p.setLabel("left", f"{c['name']} [{c.get('unit', '')}]")
+            p.setLabel("left", f"{group or c['name']} [{c.get('unit', '')}]")
             p.getAxis("left").enableAutoSIPrefix(False)
             self.plots.append(p)
             if first is None:
@@ -243,9 +255,9 @@ class TestTab(QtWidgets.QWidget):
             p.setClipToView(True)
             p.setDownsampling(auto=True, mode="peak")
             self.curves[i] = p.plot(pen=pg.mkPen(PLOT_COLORS[k % len(PLOT_COLORS)], width=1),
-                                    skipFiniteCheck=True)
+                                    name=c["name"], skipFiniteCheck=True)
         if first is not None:
-            p.setLabel("bottom", "stand time [s]")
+            self.plots[-1].setLabel("bottom", "stand time [s]")
 
         rbox = QtWidgets.QGroupBox("Runs on the stand computer")
         rl = QtWidgets.QHBoxLayout(rbox)

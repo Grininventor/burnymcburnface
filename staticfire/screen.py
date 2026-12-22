@@ -36,7 +36,7 @@ def view(st: dict | None, chans: list[dict]) -> dict:
     """What to show for a status message (None = nothing recent). No drawing here."""
     if st is None:
         return {"title": "NO DATA", "color": IDLE, "sub": "The stand program is not running",
-                "tiles": [], "values": []}
+                "tiles": [], "values": [], "temps": []}
     state, ext = st["state"], st.get("mode") == "external"
     title, color = state, STATE_COLORS.get(state, IDLE)
     sub = {"SAFE": "Remove the arm key before approaching",
@@ -65,9 +65,14 @@ def view(st: dict | None, chans: list[dict]) -> dict:
         sub = str(st["daq_err"])
         if state == "SAFE":         # may be the fire line that failed: never show green
             title, color = "FAULT", BAD
-    values = [(c["name"], f"{v:.1f}", c.get("unit", ""))
-              for c, v in zip(chans, st.get("vals", [])) if c.get("plot", True)][:3]
-    return {"title": title, "color": color, "sub": sub, "tiles": tiles, "values": values}
+    values, temps = [], []
+    for c, x in zip(chans, st.get("vals", [])):
+        if c.get("plot", True):
+            is_temp = c.get("unit", "").lower() in ("degc", "°c")
+            (temps if is_temp else values).append(
+                (c["name"], f"{x:.0f}" if is_temp else f"{x:.1f}", c.get("unit", "")))
+    return {"title": title, "color": color, "sub": sub, "tiles": tiles,
+            "values": values[:4], "temps": temps[:8]}
 
 
 def ip_address() -> str:
@@ -117,6 +122,14 @@ class Screen:
             r.midright = right
         self.img.blit(im, r)
 
+    def row(self, vals, y_name, y_val, size):
+        n = max(1, len(vals))
+        for i, (name, val, unit) in enumerate(vals):
+            cx = int((i + 0.5) * W / n)
+            self.text(f"{name} [{unit}]", 26 if size < 90 else 32, GREY, center=(cx, y_name),
+                      max_w=W // n - 8)
+            self.text(val, size, WHITE, center=(cx, y_val), max_w=W // n - 16)
+
     def draw(self, v: dict, beat: int, footer: str, low_disk: bool):
         pg, img = self.pg, self.img
         img.fill(BLACK)
@@ -128,11 +141,11 @@ class Screen:
             pg.draw.rect(img, col, (x, 220, 190, 92), border_radius=8)
             self.text(name, 28, WHITE, center=(x + 95, 242))
             self.text(val, 44, WHITE, center=(x + 95, 284), max_w=178)
-        n = max(1, len(v["values"]))
-        for i, (name, val, unit) in enumerate(v["values"]):
-            cx = int((i + 0.5) * W / n)
-            self.text(f"{name} [{unit}]", 32, GREY, center=(cx, 336))
-            self.text(val, 96, WHITE, center=(cx, 390), max_w=W // n - 20)
+        if v["values"] and v["temps"]:
+            self.row(v["values"], 328, 362, 58)
+            self.row(v["temps"], 394, 424, 46)
+        else:
+            self.row(v["values"] or v["temps"], 336, 390, 96)
         self.text(footer, 28, BAD if low_disk else GREY, left=(12, 460), max_w=640)
         for i in range(4):                      # moving dots: the screen is alive
             pg.draw.circle(img, WHITE if i == beat % 4 else IDLE, (700 + i * 26, 460), 9)

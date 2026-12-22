@@ -176,6 +176,10 @@ or the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
 Use `config.t7.example.toml` as the starting point.
 - Channels are `AIN0`..`AIN13`. `terminal = "diff"` pairs AIN0/AIN1, AIN2/AIN3, … and
   needs the even channel (AIN0, AIN2, …). `"rse"` is single-ended against GND.
+- **Only AIN0–AIN3 are on the T7's own screw terminals.** The thrust and pressure sensors
+  use all four. AIN4–AIN13 (igniter continuity, second pressure
+  sensor, thermocouples) need LabJack's **CB37**
+  terminal board on the DB37 connector.
 - Ranges are ±10, ±1, ±0.1 and ±0.01 V. Your 0–10 V sensors use ±10 V. (The high-gain
   ranges would let a bare, unamplified load-cell bridge be wired straight in; LabJack's
   stream-mode tables list the maximum rate for each range.)
@@ -211,6 +215,27 @@ closes, the sense node goes above 5 V, which the 6008 can tolerate on the ±10 V
   powered from a clean 5 V supply.
 - 4–20 mA transmitters: add a precision shunt resistor (e.g. 250 Ω gives 1–5 V), then
   `offset_v = 1.0`, `scale = full_scale / 4.0`.
+
+### Thermocouples (T7)
+Use one **AD8495 board** per type K thermocouple, powered from the T7's 5 V (VS). Its output
+goes to the T7 on the ±10 V range, so all channels stay at full rate. `config.t7.example.toml`
+uses 13 of the T7's 14 inputs, all at 1 kHz:
+
+| Inputs | Connected to |
+|---|---|
+| AIN0 / AIN1 | load cell + / − |
+| AIN2 / AIN3 | pressure 1 + / − (used in the analysis) |
+| AIN4 | igniter continuity |
+| AIN5 … AIN10 | thermocouples 1 … 6 (board GND to AGND on the CB37) |
+| AIN12 / AIN13 | pressure 2 + / − |
+
+- Delete the channels you haven't fitted. An unconnected input shows random values.
+- With 5 V power they read up to roughly 700 °C. With 3.3 V, only about 400 °C.
+- Use **insulated (ungrounded) probes**, so the motor case isn't tied electrically to the DAQ.
+- Keep the boards near the T7 and away from the motor's heat: they measure their own
+  temperature as the reference.
+- A thermocouple responds in tenths of a second to seconds depending on its thickness, even
+  though it's sampled at 1 kHz.
 
 ### Radio link
 The software talks to any radio that looks like a serial port or a network link.

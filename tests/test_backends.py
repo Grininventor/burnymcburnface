@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from staticfire.config import load_config
-from staticfire.hardware import make_hardware
+from staticfire.hardware import make_hardware, volts_to_eng
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,7 +83,7 @@ class FakeLJM:
         d = target - time.monotonic()
         if d > 0:
             time.sleep(d)
-        a = np.empty((self.spr, self.nch))
+        a = np.zeros((self.spr, self.nch))
         a[:, 0] = 0.0002          # thrust bridge, 0.2 mV
         a[:, 1] = 0.5             # pressure at 0 bar
         a[:, 2] = 2.4             # continuity OK
@@ -131,13 +131,26 @@ def test_t7_configures_channels(fake_ljm, tmp_path):
     assert fake_ljm.dio_dir["FIO0"] == "in"
     daq.start()
     t0, v = daq.read_block()
-    assert v.shape == (daq.block, 3) and t0 == 0
+    assert v.shape == (daq.block, len(cfg["channels"])) and t0 == 0
     assert np.allclose(v[:, 1], 0.5)
     t1, _ = daq.read_block()
     assert t1 == pytest.approx(daq.block / daq.rate)
     daq.stop()
     ig.close()
     assert not fake_ljm.open
+
+
+def test_t7_example_channels(tmp_path):
+    chans = t7_cfg(tmp_path)["channels"]
+    used = []
+    for c in chans:
+        n = int(c["physical"][3:])
+        used += [n, n + 1] if c["terminal"] == "diff" else [n]
+    assert len(used) == len(set(used)) and max(used) <= 13        # no input used twice
+    tcs = [c for c in chans if c["name"].startswith("tc")]
+    assert len(tcs) == 6 and sum(c["unit"] == "bar" for c in chans) == 2
+    volts = np.array([[1.25, 2.25, 4.75, 1.25, 1.25, 1.25]])      # 0, 200, 700 degC
+    assert np.allclose(volts_to_eng(volts, tcs), [[0, 200, 700, 0, 0, 0]])
 
 
 def test_t7_open_drain_fire_line(fake_ljm, tmp_path):
