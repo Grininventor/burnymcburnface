@@ -16,7 +16,8 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
-from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, ValueCard, caption,
+from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, ValueCard, WeatherPanel,
+                        caption,
                         kind_of, panel, sensor_problem, set_style, set_text, show_clock,
                         show_number)
 from .plotview import BurnRateView, CombinedView, ThrustView
@@ -26,6 +27,7 @@ from .summary import write_summary
 from .testinfo import TestInfoForm, spin
 from . import prefs, theme, units
 from .voice import CountdownCaller
+from .weather import air_text, wind_text
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -41,6 +43,7 @@ class Bridge(QtCore.QObject):
     event = QtCore.pyqtSignal(dict)
     result = QtCore.pyqtSignal(str, object, object)     # tag, value, error
     progress = QtCore.pyqtSignal(int, int)
+    fired = QtCore.pyqtSignal(dict, object)             # weather at the firing, its file
 
 
 def big_button(text: str, color: str, height: int = 48) -> QtWidgets.QPushButton:
@@ -230,6 +233,9 @@ class FiringPage(QtWidgets.QWidget):
         self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
         bottom.addSpacing(4)
         bottom.addWidget(self.monitor)
+        self.weather = WeatherPanel()
+        bottom.addSpacing(4)
+        bottom.addWidget(self.weather)
         bottom.addStretch(1)
 
         # ---- right: status strip, then the tabs, or the big panel for ignition only
@@ -313,6 +319,7 @@ class FiringPage(QtWidgets.QWidget):
         self.br.status.connect(self.on_status)
         self.br.telem.connect(self.on_telem)
         self.br.event.connect(self.on_event)
+        self.br.fired.connect(self.on_fired)
         self.br.result.connect(self.on_result)
         self.br.progress.connect(self.on_progress)
 
@@ -407,7 +414,7 @@ class FiringPage(QtWidgets.QWidget):
         center = QtCore.Qt.AlignmentFlag.AlignCenter
         self.big = QtWidgets.QLabel()
         self.big_sub = QtWidgets.QLabel()
-        self.big_note = QtWidgets.QLabel("Ignition only: nothing is recorded.")
+        self.big_note = QtWidgets.QLabel("Ignition only: no test data is recorded.")
         self.big_note.setObjectName("muted")
         lay.addStretch(3)
         for x in (self.big, self.big_sub):
@@ -807,6 +814,10 @@ class FiringPage(QtWidgets.QWidget):
             graph.draw(np.fromiter(self.buf_t, float) - self.t_zero,
                        [np.fromiter(b, float) for b in self.buf], follow=True)
 
+    def on_fired(self, d: dict, path):
+        self.say("weather at firing: " + (", ".join(x for x in (wind_text(d), air_text(d)) if x)
+                                          or "no data") + f"\nsaved {path.name}")
+
     def on_event(self, ev: dict):
         e = ev.get("event")
         detail = {k: v for k, v in ev.items() if k not in ("event", "t")}
@@ -994,6 +1005,7 @@ class FiringPage(QtWidgets.QWidget):
             if card.isVisible():
                 card.show_values(vals, self.peaks, problem)
         self.monitor.refresh(self.cl)
+        self.weather.refresh(self.cl)
         if not self.record:
             self.update_ignition_panel(state, st, col)
 
@@ -1059,6 +1071,8 @@ class FiringPage(QtWidgets.QWidget):
             size, big, sub = 110, "IGNITION", "Esc = cut the igniter"
         elif state == "NO LINK":
             sub = "Waiting for the stand. If it was armed, it disarms by itself."
+        set_text(self.big_note, "Ignition only: no test data is recorded." + (
+            " The weather is saved when it fires." if self.cl.weather else ""))
         set_text(self.big, big)
         set_text(self.big_sub, sub)
         if state == "SAFE":

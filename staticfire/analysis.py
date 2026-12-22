@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import units
-from .ballistics import Bates, burn_rate_analysis, ideal_cf
+from . import units, weather
+from .ballistics import P_ATM, Bates, burn_rate_analysis, ideal_cf
 from .runfile import load_run
 
 G0 = 9.80665
@@ -175,7 +175,9 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
     # chamber pressure: once zeroed on the air pressure before ignition, any transducer
     # (gauge or absolute) reads gauge, so 1 atm has to be added for the absolute pressure
     zeroed = pi is not None and (pressure_gauge or bool(run["channels"][pi].get("tare")))
-    p_atm = 101_325.0 if zeroed else 0.0
+    wx = run.get("meta", {}).get("weather") or {}
+    air = weather.ambient_pa(wx) or P_ATM           # measured at the stand, or standard
+    p_atm = air if zeroed else 0.0
     for j, c in enumerate(run["channels"]):
         if c.get("tare") or j == fi or (j == pi and zeroed):
             b = float(eng[base, j].mean()) if base.any() else 0.0
@@ -216,7 +218,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         "file": Path(run.get("path", "")).name,
         "motor": meta.get("motor", ""),
         "test_type": test_type,
-        "meta": {k: v for k, v in meta.items() if k != "auto"},
+        "meta": {k: v for k, v in meta.items() if k not in ("auto", "weather")},
         "sample_rate_hz": round(fs, 1),
         "thrust_channel": run["channels"][fi]["name"],
         "thrust_sensor": run["channels"][fi].get("sensor"),
@@ -237,6 +239,9 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         "designation": f"{motor_class(impulse)}{int(round(f_avg))}",
         "thrust_noise_n": noise,
         "baselines": baselines,
+        "weather": {k: v for k, v in wx.items() if k not in ("lat", "lon", "alt_m")},
+        "air_pressure_pa": air,
+        "air_pressure_measured": weather.ambient_pa(wx) is not None,
     }
 
     if throat_before_mm and throat_after_mm:
@@ -282,7 +287,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         res["expansion_ratio"] = (exit_mm / throat_mm) ** 2
         if res.get("cf_avg") and res.get("avg_pressure") and to_pa:
             pc_abs = res["avg_pressure"] * to_pa + p_atm
-            ideal = ideal_cf(res["expansion_ratio"], pc_abs, gamma)
+            ideal = ideal_cf(res["expansion_ratio"], pc_abs, gamma, pa=air)
             res["gamma"] = gamma
             res["cf_ideal"] = ideal["cf"]
             res["nozzle_efficiency_pct"] = 100 * res["cf_avg"] / ideal["cf"]
@@ -302,7 +307,7 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
             j0, j1, _ = _burn_window(P_all, fs, threshold_pct)
             tp = t[j0:j1 + 1]
             br = burn_rate_analysis(
-                tp, P_all[j0:j1 + 1] * to_pa, g, gauge=zeroed,
+                tp, P_all[j0:j1 + 1] * to_pa, g, gauge=zeroed, p_atm=air,
                 throat_area=throat_area_m2(tp, throat_before_mm, throat_after_mm)
                 if throat_before_mm and throat_after_mm else None)
             if "_x" in br and tp[-1] > tp[0]:
@@ -374,6 +379,7 @@ def input_rows(res: dict) -> list[tuple[str, str]]:
              ("Exit diameter", g("exit_mm", "{:.2f}", "mm")),
              ("Thrust sensor", res.get("thrust_sensor")),
              ("Pressure sensor", res.get("pressure_sensor")),
+             *weather.report_rows(res.get("weather") or {}),
              ("Notes", g("notes"))]
     return [(k, v) for k, v in rows if v]
 

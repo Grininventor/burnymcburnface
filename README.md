@@ -37,7 +37,7 @@ and Cf for each run.
 | Page | What it does |
 |---|---|
 | **Station** | records at the stand and fires the motor, over the radio |
-| **Ignition** | arms and fires over the radio, **nothing is recorded** |
+| **Ignition** | arms and fires over the radio, **no test data is recorded** |
 | **DAQ** | records from a T7 connected to this computer; no radio, no firing |
 | **Analysis** | results, graphs and reports of recorded tests |
 | **Settings** | metric / imperial, light / dark, live graph colour, voice, start page |
@@ -343,6 +343,43 @@ uses 13 of the T7's 14 inputs, all at 1 kHz:
 - A thermocouple responds in tenths of a second to seconds depending on its thickness, even
   though it's sampled at 1 kHz.
 
+### Weather station and GPS (optional)
+Connected to the **stand computer**. Every time it fires, also in ignition only, the weather
+and location at that moment are saved on both computers as `run_…_fire.csv` (opens in
+Excel): time, temperature, humidity, air pressure, wind speed and direction, the average and
+strongest wind of the last minute, latitude, longitude and altitude. The station shows the
+weather live. In a recorded test it is also stored in the run file, and the analysis uses the
+measured air pressure.
+
+| Sensor | Connection | Config (`[weather]`) |
+|---|---|---|
+| BME280: pressure, temperature, humidity | Pi pins 1 (3.3 V), 6 (GND), 3 (SDA), 5 (SCL), wires under 50 cm | `bme280 = true` |
+| DFRobot SEN0657 / SEN0658: ultrasonic wind, temperature, humidity, pressure | USB-RS485 adapter: yellow to A, blue to B. Brown to +10–30 V, black to GND | `wind = "dfrobot"`, `wind_port` |
+| Any anemometer sending NMEA 0183 `MWV` | serial or USB-RS485 adapter | `wind = "nmea"`, `wind_port`, `wind_baud` |
+| USB GPS receiver sending NMEA 0183 | USB | `gps_port` |
+
+1. On a Pi: `bash setup/pi_setup.sh --weather` switches on the I2C pins. Restart it afterwards.
+2. `ls -l /dev/serial/by-id/` lists the USB adapters. Use those long names: `/dev/ttyUSB0`
+   and `ttyUSB1` can swap at every start, and the radio is one of them too. Two adapters
+   without a serial number can have the same name; then use `/dev/serial/by-path/`.
+3. Stop the stand program, then check with `python -m staticfire.weather --config config.toml`.
+
+- **Point the wind sensor's N mark at true north**, away from the stand, vehicles and
+  buildings, and as high as you can. If it can't point north, set `wind_offset_deg`: the
+  direction its mark points to. The direction shown is where the wind comes **from**.
+- The wind is read about twice a second, and the file says how old the reading was. Values
+  older than 10 s are left out.
+- Without GPS, `position = [latitude, longitude, altitude]` sets a fixed location. The GPS
+  also gives the right time if the Pi has no internet; without it the file uses the
+  computer's clock, and says so.
+- With both, temperature and humidity come from the SEN0657 (outside) and the pressure from
+  the BME280 (more accurate). Its manual doesn't state the unit of the pressure register, so
+  compare the pressure with a barometer once.
+- The sensors never block or delay a firing. A missing one is shown at the station. The wind
+  is **not** checked against any limit: whether it is safe to launch is your decision.
+- The location is in the `_fire.csv`, the run file and CSV exports of it, not in the reports.
+- The simulator makes up some weather (`simulate = false` turns it off).
+
 ### Radio link
 The software talks to any radio that looks like a serial port or a network link.
 
@@ -605,7 +642,8 @@ Open **Ignition**, check that the range is clear, press **ARM**, then hold
 checks at the stand: igniter continuity, the arm key code, the countdown on the stand, and
 automatic disarming if the radio link is lost. The differences:
 
-- No file is saved, and no test information is asked for.
+- No test data is recorded or asked for. With weather sensors or a GPS on the stand, the
+  weather and location when it fires are saved (see *Weather station and GPS*).
 - The countdown can be set to **Instant**: FIRE then switches the igniter on at once, with no
   time left to abort. It goes back to the normal countdown whenever you change page, and the
   stand refuses it for a recorded test.
@@ -655,7 +693,8 @@ With the exit Ø: expansion ratio, ideal Cf (`gamma` under `[analysis]`) and noz
 efficiency.
 
 c*, Cf and the burn rate use **absolute** chamber pressure. The pressure is zeroed on the air
-pressure before ignition and 1 atm is added back, so gauge and absolute transducers (which
+pressure before ignition and the air pressure is added back: the one measured at the stand if there is
+a weather sensor, otherwise 1 atm. So gauge and absolute transducers (which
 read about 1 bar at rest) give the same results with the same settings. The peak and average
 pressures shown are above atmospheric.
 
@@ -734,6 +773,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/weather.py` | weather sensors and GPS at the stand, the file saved when it fires, and a program to check them |
 | `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
 | `staticfire/prefs.py` | choices remembered on this computer (voice, graph colours) |
 | `staticfire/voice.py`, `speech.py` | spoken countdown, voice window; phrases to sound files per system |

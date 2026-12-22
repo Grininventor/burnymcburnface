@@ -211,6 +211,19 @@ line               = ""       # e.g. "FIO1"; "" = no buzzer
 active_low         = false    # true for a relay module that switches ON when its input is LOW
 sounds             = "both"   # "armed", "countdown" or "both"
 
+# Optional weather station and GPS, connected to the stand computer (see README). The values
+# at the moment of firing are saved in a ..._fire.csv file. Check the sensors with:
+#   python -m staticfire.weather --config config.toml
+[weather]
+bme280          = false    # true: BME280 on the Raspberry Pi's I2C pins
+wind            = ""       # "dfrobot" (SEN0657 / SEN0658) or "nmea"; "" = none
+wind_port       = ""       # e.g. "/dev/serial/by-id/usb-..." on a Pi, "COM5" on Windows
+wind_baud       = 4800
+wind_offset_deg = 0        # added to the direction, if the sensor's mark can't point north
+gps_port        = ""       # USB GPS receiver
+gps_baud        = 9600
+position        = []       # without GPS: [latitude, longitude, altitude in m]
+
 [recording]
 data_dir    = "runs_stand"    # better on a USB stick/SSD than the Pi SD card
 # The test ends at burnout: once thrust has been below burnout_pct of its peak for

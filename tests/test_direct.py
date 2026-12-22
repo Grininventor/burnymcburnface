@@ -91,6 +91,7 @@ def start_node(tmp_path, mode="internal", **rec):
     cfg["recording"].update(data_dir=str(tmp_path), post_burn_s=0.5, **rec)
     cfg["igniter"]["mode"] = mode
     cfg["screen"]["enabled"] = False
+    cfg["weather"]["simulate"] = False
     cfg["safety"]["link_timeout_s"] = 1000
     validate(cfg)
     node = StandNode(cfg, simulate=True, transport=_Null())

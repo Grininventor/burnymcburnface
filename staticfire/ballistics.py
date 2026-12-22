@@ -90,7 +90,7 @@ class Bates:
 
 def burn_rate_analysis(t: np.ndarray, p_gauge_pa: np.ndarray, grain: Bates,
                        gauge: bool = True, fit_range=(0.10, 0.90),
-                       smooth_s: float = 0.05, throat_area=None) -> dict:
+                       smooth_s: float = 0.05, throat_area=None, p_atm: float = P_ATM) -> dict:
     """Burn rate from one BATES burn, two ways.
 
     1. Average point: r = web / burn time, at the average chamber pressure.
@@ -102,7 +102,7 @@ def burn_rate_analysis(t: np.ndarray, p_gauge_pa: np.ndarray, grain: Bates,
     t, p over the burn window only. throat_area: the throat area at each t (any unit)
     if the nozzle eroded; a constant throat drops out of the method.
     """
-    p_abs = p_gauge_pa + (P_ATM if gauge else 0.0)
+    p_abs = p_gauge_pa + (p_atm if gauge else 0.0)
     # mass flow = Pc At / c* with Pc ABSOLUTE (choked throat). Inside the burn
     # window (above a few % of peak) the throat is choked; integrating gauge
     # pressure instead biases n by ~+0.08 at 2 MPa.
@@ -126,7 +126,7 @@ def burn_rate_analysis(t: np.ndarray, p_gauge_pa: np.ndarray, grain: Bates,
     k = max(1, int(round(smooth_s / dt)))
     xs = np.convolve(x, np.ones(k) / k, mode="same") if k > 1 else x
     r = np.gradient(xs, t)                        # m/s
-    sel = (phi >= fit_range[0]) & (phi <= fit_range[1]) & (r > 0) & (p_abs > 1.2 * P_ATM)
+    sel = (phi >= fit_range[0]) & (phi <= fit_range[1]) & (r > 0) & (p_abs > 1.2 * p_atm)
     # drop the convolution edges
     sel[:k] = False
     sel[-k:] = False

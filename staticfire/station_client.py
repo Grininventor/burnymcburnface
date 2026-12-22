@@ -20,6 +20,7 @@ import numpy as np
 
 from . import protocol as P
 from .transport import make_transport
+from .weather import FILE_RE, save_fire_file
 
 log = logging.getLogger("station")
 
@@ -43,6 +44,12 @@ class StationClient:
         self._ack_cv = threading.Condition()
         self.last_rx = 0.0
         self.status: dict = {}
+        self.weather: dict = {}             # latest from the stand; {} = it has no sensors
+        self.on_fired: list[Callable[[dict, Path], None]] = []
+        self.weather_rx = 0.0
+        self._fired_done: set[tuple] = set()
+        self._fired_seen: tuple = (None, 0.0)
+        self._fired_lock = threading.Lock()
         self.arm_key: int | None = None
         self.hold = False
         self._hold_lock = threading.Lock()     # no "held" may follow "let go"
@@ -212,6 +219,10 @@ class StationClient:
                 self._ack_cv.notify_all()
         elif fr.type == P.Msg.STATUS:
             self.status = fr.json()
+            if "wx" in self.status:
+                self.weather = self.status["wx"]
+                self.weather_rx = time.monotonic()
+                self._fetch_fired(tuple(self.weather.get("fired", ())))
             if self.status.get("state") == "SAFE":
                 self.arm_key = None
             self._update_backup(self.status.get("rec", ""))
@@ -234,6 +245,9 @@ class StationClient:
                 del self._seen_eids[:-500]
             if self._backup_f:
                 self._backup_f.write(f"#event={json.dumps(ev)}\n")
+            if ev.get("event") == "fired":
+                self._save_fired(ev)
+                return
             for cb in self.on_event:
                 cb(ev)
         elif fr.type == P.Msg.FILE_CHUNK:
@@ -242,6 +256,41 @@ class StationClient:
                 if xid == self._xfer_id:
                     self._xfer_chunks[idx] = data
                     self._xfer_cv.notify_all()
+
+    # ------------------------------------------------------------ weather at the firing
+    def _save_fired(self, d: dict) -> None:
+        key = (d.get("file"), d.get("utc"))
+        with self._fired_lock:                # its event and our question may both bring it
+            if key in self._fired_done:
+                return
+            path = save_fire_file(self.data_dir, d)
+            self._fired_done.add(key)
+        for cb in self.on_fired:
+            cb(d, path)
+
+    def _fetch_fired(self, key: tuple) -> None:
+        """The stand says what it saved last. Ask for it if its event never arrived."""
+        now = time.monotonic()
+        if not key or key in self._fired_done:
+            return
+        if key != self._fired_seen[0]:
+            self._fired_seen = (key, now + 2.5)            # give the event time to arrive
+            if key[0] not in {k[0] for k in self._fired_done} and FILE_RE.fullmatch(key[0]) \
+                    and (self.data_dir / key[0]).exists():
+                self._fired_done.add(key)                  # from before a restart
+            return
+        if now < self._fired_seen[1]:
+            return
+        self._fired_seen = (key, now + 5)
+
+        def ask():
+            try:
+                d = self.command("fired").get("fired")
+                if d:
+                    self._save_fired(d)
+            except Exception as e:
+                log.warning("weather of the last firing: %s", e)
+        threading.Thread(target=ask, daemon=True).start()
 
     # ------------------------------------------------------------ live backup
     def _update_backup(self, rec_name: str) -> None:

@@ -57,6 +57,18 @@ DEFAULTS: dict = {
         "active_low": False,
         "sounds": "both",         # "armed", "countdown" or "both"
     },
+    "weather": {                  # optional, on the stand computer, see weather.py
+        "bme280": False,          # air pressure, temperature, humidity on the Pi's I2C pins
+        "i2c_bus": 1,
+        "wind": "",               # "dfrobot" (SEN0657 / SEN0658) or "nmea"; "" = none
+        "wind_port": "",
+        "wind_baud": 4800,
+        "wind_offset_deg": 0.0,   # added to the direction, if its mark can't point north
+        "gps_port": "",
+        "gps_baud": 9600,
+        "position": [],           # used without GPS: [latitude, longitude, altitude in m]
+        "simulate": True,         # the simulator makes up some weather
+    },
     "recording": {
         "data_dir": "runs_stand",
         "post_fire_s": 30,        # limit: stop this long after ignition at the latest
@@ -156,6 +168,20 @@ def apply_sensor(chan: dict, name: str, lib: dict) -> None:
     chan["sensor_info"] = dict(sen)
 
 
+def _check_weather(w: dict) -> None:
+    if w["wind"] not in ("", "dfrobot", "nmea"):
+        raise ValueError('weather.wind must be "dfrobot", "nmea" or ""')
+    if w["wind"] and not w["wind_port"]:
+        raise ValueError("weather.wind needs wind_port, the serial port of the wind sensor")
+    if w["wind"] and w["wind_port"] == w["gps_port"]:
+        raise ValueError("weather.wind_port and gps_port are the same port")
+    p = w["position"]
+    if p and not (isinstance(p, list) and len(p) in (2, 3)
+                  and all(type(x) in (int, float) for x in p)
+                  and abs(p[0]) <= 90 and abs(p[1]) <= 180):
+        raise ValueError("weather.position must be [latitude, longitude, altitude in m]")
+
+
 def validate(cfg: dict) -> None:
     chans = cfg["channels"]
     if not chans:
@@ -252,6 +278,7 @@ def validate(cfg: dict) -> None:
             raise ValueError("buzzer.line and igniter.fire_line are the same output: "
                              "the buzzer would fire the igniter")
     _check_arming(cfg)
+    _check_weather(cfg["weather"])
     if not 0.2 <= cfg["safety"]["hold_timeout_s"] <= 2:
         raise ValueError("safety.hold_timeout_s must be 0.2 to 2 s")
     cc = cfg["igniter"]["continuity_channel"]

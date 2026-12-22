@@ -2,7 +2,7 @@
 
     Home       choose what to do
     Station    recording and ignition over the radio
-    Ignition   ignition only over the radio, nothing is recorded
+    Ignition   ignition only over the radio, no test data is recorded
     DAQ        a T7 connected to this computer, recording only, no radio
     Analysis, Settings
 
@@ -34,7 +34,7 @@ FIRING_PAGES = ("station", "ignition", "daq")
 CARDS = [
     ("station", "Station", "Record thrust and pressure at the stand and fire the motor, "
                            "over the radio."),
-    ("ignition", "Ignition only", "Arm and fire over the radio. Nothing is recorded."),
+    ("ignition", "Ignition only", "Arm and fire over the radio. No test data is recorded."),
     ("daq", "DAQ on this computer", "Record from a T7 connected to this computer. No radio "
                                     "and no firing."),
     ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
@@ -415,6 +415,7 @@ class MainWindow(QtWidgets.QMainWindow):
         client.on_status.append(bridge.status.emit)
         client.on_telem.append(bridge.telem.emit)
         client.on_event.append(bridge.event.emit)
+        client.on_fired.append(bridge.fired.emit)
         self.analysis.cfg = cfg
         self.fire = FiringPage(cfg, client, bridge, self)
         self.fire.set_graph_colours(self.settings["live"] == "white")

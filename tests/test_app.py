@@ -94,7 +94,12 @@ def test_ignition_page_fires_and_records_nothing(env):
     assert spin(lambda: f.big.text() == "5") and spin(lambda: f.big.text() == "2", 5)
     assert spin(lambda: f.big.text() == "IGNITION", 4)
     assert spin(lambda: f.big.text() == "FIRED" and "0:0" in f.big_sub.text(), 4)
-    assert not list(Path(node.cfg["recording"]["data_dir"]).glob("*")) and not boxes
+    # no recording, only the weather when it fired
+    files = [p.name for p in Path(node.cfg["recording"]["data_dir"]).glob("*")]
+    assert len(files) == 1 and files[0].endswith("_fire.csv") and not boxes
+    assert spin(lambda: "weather at firing: " in f.log.toPlainText(), 4)
+    assert f.weather.isVisible() and "m/s from" in f.weather.wind.text()
+    assert "hPa" in f.weather.air.text() and not f.weather.note.isVisible()
     # the station page is the same connection
     assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
     w.nav["station"].click()

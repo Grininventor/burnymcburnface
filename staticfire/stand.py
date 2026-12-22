@@ -23,7 +23,7 @@ Safety logic (all enforced HERE, on the stand, not on the station):
   stray/duplicated packet cannot fire.
 
 Ignition only (arm with record = false): the same sequence and the same checks, but
-nothing is recorded and it is back to SAFE as soon as the igniter is off. Only here, FIRE
+no test data is recorded (only the weather at the firing, if there are sensors) and it is back to SAFE as soon as the igniter is off. Only here, FIRE
 may ask for a countdown of 0: the igniter is then on at once.
 
 External ignition mode (igniter.mode = "external"): a separate firing system
@@ -59,6 +59,7 @@ from .buzzer import BuzzerDriver
 from .hardware import make_buzzer, make_hardware, volts_to_eng
 from .runfile import Recorder
 from .transport import make_transport
+from .weather import make_weather, save_fire_file
 
 log = logging.getLogger("stand")
 
@@ -74,6 +75,9 @@ class StandNode:
         self.daq, self.igniter = make_hardware(cfg, simulate)
         self.simulate = simulate
         self.arming = make_arming(cfg, simulate, self.igniter)
+        self.weather = make_weather(cfg, simulate)
+        self.fired: dict | None = None            # weather at the last firing
+        self._next_wx = 0.0
         self.switch_due: float | None = None      # the switch must be on by then
         self.fire_mode = "free"                   # "hold": letting go of SHIFT aborts
         self.last_hold = 0.0                      # last sign that SHIFT is held
@@ -270,6 +274,7 @@ class StandNode:
                 if not self.ign_only:
                     self._start_burn_watch(now)
                 self.emit("ignition", pulse_s=self.cfg["igniter"]["pulse_s"])
+                self._save_weather("ignition only" if self.ign_only else "recorded test")
             if self.state == FIRING and now - self.fire_start >= self.cfg["igniter"]["pulse_s"]:
                 self.igniter.set(False)
                 self.emit("igniter_off")
@@ -339,6 +344,59 @@ class StandNode:
         # ignition delay. A thrust trigger only tells us when thrust started.
         self.emit("ignition" if source == "sense" else "thrust_detected", t=t,
                   source=source)
+        self._save_weather("external ignition system" if source == "sense" else
+                           "thrust detected")
+
+    # ------------------------------------------------------------ weather
+    def _save_weather(self, trigger: str) -> None:
+        """The weather at this moment: into the recording, a file here and the station's
+        copy. After the igniter is on, and it must never disturb a test."""
+        if self.weather is None:
+            return
+        try:
+            d = self.weather.snapshot()
+            run = self.rec.name if self.rec.active else ""
+            stem = run or time.strftime("run_%Y%m%d_%H%M%S")
+            d.update(file=f"{stem}_fire.csv", trigger=trigger, sim=self.simulate,
+                     tz_min=round(time.localtime().tm_gmtoff / 60))
+            if run:
+                d["run"] = run
+                self.rec.meta["weather"] = dict(d)
+                if self.rec.meta.get("motor"):
+                    d["motor"] = str(self.rec.meta["motor"])[:80]
+            self.fired = d
+            threading.Thread(target=self._write_weather, args=(d,), daemon=True).start()
+        except Exception:
+            log.exception("could not save the weather")
+
+    def _with_weather(self, meta: dict) -> dict:
+        """The weather when a recording starts, replaced by that of the firing."""
+        if self.weather:
+            meta["weather"] = self.weather.snapshot()
+        return meta
+
+    def _write_weather(self, d: dict) -> None:
+        """In its own thread: neither the radio nor the disk may delay the igniter's end."""
+        self.send_event({"event": "fired", **d})
+        try:
+            log.info("saved %s", save_fire_file(self.rec.dir, d))
+        except Exception as e:
+            log.error("could not save the weather file: %s", e)
+
+    def _status_wx(self) -> dict:
+        """The status, once a second with the weather: it changes slowly, and the radio
+        has better things to do."""
+        st = self.status()
+        now = time.monotonic()
+        if self.weather and now >= self._next_wx:
+            self._next_wx = now + 1.0
+            s = self.weather.snapshot()
+            st["wx"] = {k: s[k] for k in ("temp_c", "humidity_pct", "pressure_hpa", "wind_ms",
+                                          "wind_deg", "wind_gust_ms", "missing") if k in s}
+            st["wx"]["pos"] = s.get("position", "")
+            if self.fired:
+                st["wx"]["fired"] = [self.fired["file"], self.fired["utc"]]
+        return st
 
     # ------------------------------------------------------------ burnout
     def _start_burn_watch(self, now: float) -> None:
@@ -549,8 +607,9 @@ class StandNode:
                     return {"ok": False, "msg": f"hardware error: {self.daq_error}"}
                 self._auto_tare()
                 if not self.rec.active:
-                    self.rec.start(dict(m.get("meta", {}), auto=True, simulated=self.simulate,
-                                        ignition="external", tare_live=self.tare.tolist()))
+                    self.rec.start(self._with_weather(dict(
+                        m.get("meta", {}), auto=True, simulated=self.simulate,
+                        ignition="external", tare_live=self.tare.tolist())))
                 self.state = WAITING
                 self.wait_start = time.monotonic()
                 self.emit("waiting", run=self.rec.name)
@@ -581,7 +640,7 @@ class StandNode:
                 if not self.ign_only and not self.rec.active:
                     meta = dict(m.get("meta", {}), auto=True, simulated=self.simulate,
                                 tare_live=self.tare.tolist())
-                    self.rec.start(meta)
+                    self.rec.start(self._with_weather(meta))
                 self.arm_key = secrets.randbits(31)
                 self.arm_time = time.monotonic()
                 self.impulse = None
@@ -633,6 +692,9 @@ class StandNode:
                 self.emit("countdown", seconds=cd, mode=self.fire_mode)
                 return {"ok": True, "msg": f"countdown {cd:.0f} s", "mode": self.fire_mode}
 
+            if cmd == "fired":                     # its event got lost on the way
+                return {"ok": True, "msg": "", "fired": self.fired}
+
             if cmd == "tare":
                 if self.state != SAFE:
                     return {"ok": False, "msg": "tare only when SAFE"}
@@ -648,8 +710,8 @@ class StandNode:
                     return {"ok": False, "msg": "armed for ignition only: disarm first"}
                 if self.state == SAFE:
                     self._auto_tare()
-                name = self.rec.start(dict(m.get("meta", {}), auto=False,
-                                           simulated=self.simulate))
+                name = self.rec.start(self._with_weather(dict(
+                    m.get("meta", {}), auto=False, simulated=self.simulate)))
                 return {"ok": True, "msg": f"recording {name}", "run": name}
 
             if cmd == "rec_stop":
@@ -868,6 +930,8 @@ class StandNode:
         next_status = 0.0
         next_screen = 0.0 if self.cfg["screen"]["enabled"] else float("inf")
         self._start_buzzer()
+        if self.weather:
+            self.weather.start()
         log.info("stand node running (%s), channels: %s",
                  "SIMULATOR" if self.simulate else self.cfg["daq"]["backend"], self.names)
         try:
@@ -887,7 +951,7 @@ class StandNode:
                 self.tick()
                 self._resend_events()
                 if time.monotonic() >= next_status:
-                    self.send_json(P.Msg.STATUS, self.status())
+                    self.send_json(P.Msg.STATUS, self._status_wx())
                     fast = self.state in (ARMED, COUNTDOWN, FIRING)
                     next_status = time.monotonic() + (min(status_dt, 0.2) if fast else status_dt)
                 if time.monotonic() >= next_screen:
@@ -910,6 +974,8 @@ class StandNode:
                 self._finish_recording()
             self.tx.close()
             self._screen_sock.close()
+            if self.weather:
+                self.weather.stop()
 
 
 def main(argv=None) -> None:

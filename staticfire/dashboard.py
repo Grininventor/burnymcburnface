@@ -9,7 +9,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import theme, units
+from . import theme, units, weather
 
 PLOT_COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
                "#95a5a6"]
@@ -239,6 +239,40 @@ class LinkMonitor(QtWidgets.QFrame):
                         f"In total: {good} received, {lost} lost, {cl.dec.bad_frames} damaged")
         set_style(self.vals["loss"], "color:" + theme.c(
             "text" if loss < 5 else "warn" if loss < 20 else "bad"))
+
+
+class WeatherPanel(QtWidgets.QFrame):
+    """Weather at the stand. Hidden if the stand has no sensors for it."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("panel")
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 7)
+        lay.setSpacing(1)
+        lay.addWidget(caption("Weather at the stand"))
+        self.wind, self.air, self.note = (QtWidgets.QLabel() for _ in range(3))
+        for x in (self.wind, self.air, self.note):
+            lay.addWidget(x)
+        self.hide()
+
+    def refresh(self, cl) -> None:
+        w = cl.weather
+        self.setVisible(bool(w))
+        if not w:
+            return
+        if time.monotonic() - cl.weather_rx > 5:           # don't show old wind as if it were now
+            w = {}
+        wind, air = weather.wind_text(w), weather.air_text(w)
+        set_text(self.wind, wind or "–")
+        set_text(self.air, air)
+        self.air.setVisible(bool(air))
+        miss = w.get("missing", "")
+        set_text(self.note, f"No data from: {miss}")
+        self.note.setVisible(bool(miss))
+        set_style(self.note, f"color:{theme.c('warn')}")
+        self.setToolTip({"GPS": "Position: from GPS", "config": "Position: from the config file"}
+                        .get(w.get("pos", ""), "No position"))
 
 
 # =================================================================== graphs
