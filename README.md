@@ -43,7 +43,8 @@ and Cf for each run.
 - Analysis tab: results table and plot, plus export to PNG/JSON/Markdown reports,
   CSV, and a RASP `.eng` thrust curve for OpenRocket/RockSim.
 
-**Analysis** (`python -m staticfire.analysis run.npz --prop-g 120 --throat-mm 8`):
+**Analysis** (`python -m staticfire.analysis run.npz --prop-g 120 --throat-mm 8`, plus
+`--throat-after-mm 8.3` if the nozzle eroded):
 
 | Output | How it's computed |
 |---|---|
@@ -524,10 +525,12 @@ there has been `min_burn_s` (0.5 s) of it, so the igniter's own kick in a slow
 ignition (a spike, then nothing until the motor comes up to pressure) is ignored and
 the stand keeps waiting for the motor. Once thrust has stayed below
 `burnout_pct` (5 %) of its peak for `burnout_hold_s` (1 s), it announces burnout,
-keeps recording `post_burn_s` (10 s), then saves. If the motor chokes and starts
-burning again in that time, the voice says "Burn resumed", the end is cancelled, and
+keeps recording for the time set in **Record after burnout** (5 s by default,
+`post_burn_s`; set 60 s or more to see the casing temperature peak with thermocouples),
+then saves. If the motor chokes and starts burning again in that time, the voice says "Burn resumed", the end is cancelled, and
 the stand waits for the next burnout. `post_fire_s` (30 s after ignition)
-is the limit: it ends a misfire or a hang-fire recording, and is the only rule when
+ends a misfire or a hang-fire recording; it doesn't cut the time after burnout short. It is
+the only rule when
 there is no thrust channel or `end_on_burnout = false`. All of these are under
 `[recording]` in the config.
 
@@ -566,6 +569,12 @@ burns at different Kn (other throat diameters) for a reliable law.
 - **PDF**: one file.
 - **LaTeX**: a folder with the `.tex` and its figures (compile with `pdflatex`).
 - **Markdown**: a folder with the `.md` and PNG figures.
+
+**Nozzle erosion:** measure the throat again after the burn and enter **Throat after burn**
+in the Analysis tab, then **Analyse** and **Save the test data into the run file**. c*, Cf,
+Kn and the expansion ratio then use the average of the two diameters. Thrust, impulse and
+Isp don't depend on it. The burn rate law still assumes the same throat all through the
+burn, so with strong erosion its n is less reliable.
 
 ### Combining burns into one burn rate law
 

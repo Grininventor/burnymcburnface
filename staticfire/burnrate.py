@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .analysis import analyze_meta
+from .analysis import analyze_meta, mean_throat_mm
 from .runfile import load_run
 
 POINTS_PER_BURN = 200        # full-curve fit: equal weight for each burn
@@ -53,7 +53,7 @@ def fit_power_law(p_mpa, r_mm_s) -> dict | None:
 def burn_row(res: dict) -> dict:
     m = res.get("meta", {})
     return {"file": res.get("file", ""), "name": res.get("motor", ""),
-            "propellant": m.get("propellant", ""), "throat_mm": m.get("throat_mm"),
+            "propellant": m.get("propellant", ""), "throat_mm": mean_throat_mm(m.get("throat_mm"), m.get("throat_after_mm")),
             "kn_initial": res.get("kn_initial"), "kn_max": res.get("kn_max"),
             "p_avg_mpa": res.get("p_avg_abs_mpa"), "r_avg_mm_s": res.get("burn_rate_avg_mm_s"),
             "a": res.get("a_mm_s_mpa"), "n": res.get("n"),

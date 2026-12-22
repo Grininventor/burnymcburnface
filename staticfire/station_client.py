@@ -118,8 +118,9 @@ class StationClient:
         return ack
 
     # convenience wrappers
-    def arm(self, meta: dict) -> dict:
-        ack = self.command("arm", meta=meta)
+    def arm(self, meta: dict, post_burn_s: float | None = None) -> dict:
+        extra = {} if post_burn_s is None else {"post_burn_s": post_burn_s}
+        ack = self.command("arm", meta=meta, **extra)
         self.arm_key = ack["key"]
         return ack
 

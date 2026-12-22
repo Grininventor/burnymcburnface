@@ -17,9 +17,9 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from .analysis import (analyze_meta, plot as plot_analysis, plot_burn_rate, summary_rows,
-                       write_report)
-from .config import load_config
+from .analysis import (analyze_meta, mean_throat_mm, plot as plot_analysis, plot_burn_rate,
+                       summary_rows, write_report)
+from .config import MAX_POST_BURN_S, load_config
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
@@ -179,6 +179,20 @@ class TestTab(QtWidgets.QWidget):
             self.cd_buttons[n] = b
         cl_.addStretch(1)
         sl.addWidget(self.cd_row)
+        self.pb_row = QtWidgets.QWidget()
+        pl = QtWidgets.QHBoxLayout(self.pb_row)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(QtWidgets.QLabel("Record after burnout:"))
+        self.post_burn = QtWidgets.QSpinBox()
+        self.post_burn.setRange(0, MAX_POST_BURN_S)
+        self.post_burn.setSuffix(" s")
+        self.post_burn.setValue(round(cfg["recording"]["post_burn_s"]))
+        self.post_burn.setToolTip("Longer catches late relights, and the casing temperature "
+                                  "peak if you use thermocouples (try 60 s or more)")
+        pl.addWidget(self.post_burn)
+        pl.addStretch(1)
+        self.pb_row.setVisible(not cfg["recording"]["until_stop"])    # there, STOP ends it
+        sl.addWidget(self.pb_row)
         row = QtWidgets.QHBoxLayout()
         self.b_arm = big_button("ARM", "#d68910")
         self.b_fire = big_button("FIRE", "#c0392b")
@@ -392,7 +406,8 @@ class TestTab(QtWidgets.QWidget):
                     "Analysis tab. Continue?") != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self.start_collecting()
-        self.run_cmd("arm", lambda: self.cl.arm(meta))
+        pb = self.post_burn.value()
+        self.run_cmd("arm", lambda: self.cl.arm(meta, pb))
 
     # ------------------------------------------------------------ hold SHIFT to fire
     def shift_down(self) -> bool:
@@ -695,6 +710,8 @@ class TestTab(QtWidgets.QWidget):
             style_button(self.b_arm, "#d68910")
             self.b_arm.setEnabled(safe and self.chk_clear.isChecked())
         self.update_fire_button()
+        self.post_burn.setEnabled(state not in ("ARMED", "COUNTDOWN", "FIRING", "WAITING",
+                                                "POSTFIRE"))      # it is sent when arming
         self.b_tare.setEnabled(safe)
         stand_sensors = st.get("sensors", {})
         for ch, cb in self.sensor_boxes.items():
@@ -760,7 +777,7 @@ class AnalysisTab(QtWidgets.QWidget):
         self.file_lbl.setWordWrap(True)
         left.addWidget(self.file_lbl)
 
-        self.info = TestInfoForm("Test data (edit, then Analyse)")
+        self.info = TestInfoForm("Test data (edit, then Analyse)", after_burn=True)
         left.addWidget(self.info)
 
         obox = QtWidgets.QGroupBox("Analysis options")
@@ -1021,7 +1038,7 @@ class CombineDialog(QtWidgets.QDialog):
             m = res.get("meta", {})
             it = QtWidgets.QListWidgetItem(
                 f"{res.get('motor') or Path(p).stem}   {m.get('propellant', '')}   "
-                f"Ø{m.get('throat_mm', 0):.2f} mm   {res['p_avg_abs_mpa']:.2f} MPa")
+                f"Ø{mean_throat_mm(m.get('throat_mm'), m.get('throat_after_mm')) or 0:.2f} mm   {res['p_avg_abs_mpa']:.2f} MPa")
             it.setData(QtCore.Qt.ItemDataRole.UserRole, p)
             it.setFlags(it.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(QtCore.Qt.CheckState.Checked)

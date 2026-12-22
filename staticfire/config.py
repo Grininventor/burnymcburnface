@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+MAX_POST_BURN_S = 300
+
 DEFAULTS: dict = {
     "daq": {
         "backend": "ni6008",      # "ni6008" or "labjack_t7"
@@ -52,7 +54,7 @@ DEFAULTS: dict = {
         "min_burn_s": 0.5,        # thrust must last this long to count as the burn
         "burnout_pct": 5.0,       # "zero" = below this % of peak thrust ...
         "burnout_hold_s": 1.0,    # ... for this long
-        "post_burn_s": 10.0,      # then record this much more (catches a relight)
+        "post_burn_s": 5.0,       # then record this much more; the station can change it
         "max_record_s": 600,
         "auto_tare": True,        # tare just before recording and just before ignition
         "pre_ignition_s": 2.0,    # saved file starts this long before ignition (0 = at arming)
@@ -168,6 +170,9 @@ def validate(cfg: dict) -> None:
         c.setdefault("offset_v", 0.0)    # volts reading at zero load
         c.setdefault("tare", False)      # zero against pre-fire baseline
         c.setdefault("plot", True)
+    pb = cfg["recording"]["post_burn_s"]
+    if type(pb) not in (int, float) or not 0 <= pb <= MAX_POST_BURN_S:
+        raise ValueError(f"recording.post_burn_s must be 0 to {MAX_POST_BURN_S} seconds")
     s = cfg["safety"]
     opts = s["countdown_options"]
     if not isinstance(opts, list) or not all(

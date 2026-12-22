@@ -192,3 +192,24 @@ def test_countdown_choice(tmp_path):
     finally:
         node.running = False
         th.join(5)
+
+
+@pytest.mark.parametrize("ask, want", [(None, 0.5), (3, 3.0), (0, 0.0)])
+def test_time_after_burnout_is_set_per_test(tmp_path, ask, want):
+    """Also when it goes past post_fire_s, which is only there for misfires."""
+    cfg, node, th, ev = start_node(tmp_path, post_fire_s=4.5)
+    cfg["safety"]["countdown_s"] = 1
+    try:
+        extra = {} if ask is None else {"post_burn_s": ask}
+        for i, bad in enumerate((-1, 301, "5", True, None, float("nan"), float("inf"))):
+            r = node.handle_cmd({"id": 50 + i, "cmd": "arm", "meta": {}, "post_burn_s": bad})
+            assert not r["ok"] and node.state == "SAFE" and not node.rec.active, bad
+        key = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {}, **extra})["key"]
+        node.handle_cmd({"id": 2, "cmd": "fire", "key": key})
+        assert wait_for(lambda: "run_saved" in names(ev), 14)
+        t = {e["event"]: e["t"] for e in ev if "t" in e}
+        assert t["safe"] - t["burnout"] == pytest.approx(want, abs=0.25)
+        assert next(e for e in ev if e["event"] == "safe")["reason"] == "test complete"
+    finally:
+        node.running = False
+        th.join(5)

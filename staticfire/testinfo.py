@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
 
-from .analysis import TEST_TYPES
+from .analysis import TEST_TYPES, mean_throat_mm
 
 
 def spin(lo, hi, step, suffix, val, decimals=None) -> QtWidgets.QDoubleSpinBox:
@@ -22,8 +22,10 @@ class TestInfoForm(QtWidgets.QGroupBox):
     changed = QtCore.pyqtSignal()
 
     def __init__(self, title="Test info (saved with the run)", require_choice=False,
-                 parent=None):
+                 parent=None, after_burn=False):
+        """after_burn: also ask for what is only known after the test."""
         super().__init__(title, parent)
+        self.after_burn = after_burn
         f = self.form = QtWidgets.QFormLayout(self)
         self.type = QtWidgets.QComboBox()
         if require_choice:                  # the operator must pick the test type
@@ -50,6 +52,12 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.net_lbl.setStyleSheet("font-weight:bold")
         # nozzle
         self.throat = spin(0, 500, 0.01, " mm", 0)
+        self.throat_after = spin(0, 500, 0.01, " mm", 0)
+        self.throat_after.setSpecialValueText("not measured")      # shown for 0
+        self.throat_after.setToolTip("Measure the nozzle again after the burn. If it eroded, "
+                                     "the results use the average diameter")
+        self.throat_lbl = QtWidgets.QLabel()
+        self.throat_lbl.setStyleSheet("font-weight:bold")
         self.exit = spin(0, 1000, 0.01, " mm", 0)
         self.notes = QtWidgets.QLineEdit()
 
@@ -65,7 +73,9 @@ class TestInfoForm(QtWidgets.QGroupBox):
                 ("Number of grains", self.n),
                 ("Propellant mass", self.mass_row), ("Liner mass", self.liner),
                 ("Net propellant", self.net_lbl),
-                ("Throat diameter", self.throat), ("Exit diameter", self.exit),
+                ("Throat diameter", self.throat),
+                ("Throat after burn", self.throat_after), ("Throat used", self.throat_lbl),
+                ("Exit diameter", self.exit),
                 ("Notes", self.notes)]
         for k, w in rows:
             f.addRow(k, w)
@@ -76,7 +86,7 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.type.currentIndexChanged.connect(self._update)
         self.liner_inc.toggled.connect(self._update)
         for w in (self.prop, self.od, self.idd, self.length, self.weighed, self.liner,
-                  self.throat, self.exit):
+                  self.throat, self.throat_after, self.exit):
             w.valueChanged.connect(self._update)
         self.n.valueChanged.connect(self._update)
         for w in (self.name, self.propellant, self.notes):
@@ -131,6 +141,15 @@ class TestInfoForm(QtWidgets.QGroupBox):
         self.form.labelForField(self.name).setText("Test name" if bates else "Motor name")
         self.form.labelForField(self.mass_row).setText(
             "Weighed mass" if self.liner_inc.isChecked() else "Propellant mass")
+        before, after = self.throat.value(), self.throat_after.value()
+        show = chosen and self.after_burn
+        self.form.setRowVisible(self.throat_after, show)
+        self.form.setRowVisible(self.throat_lbl, show and bool(before and after))
+        if before and after:
+            area = 100 * ((after / before) ** 2 - 1)
+            self.throat_lbl.setText(f"{mean_throat_mm(before, after):.3f} mm average\n"
+                                    f"(area {area:+.1f} %"
+                                    + (", check!)" if abs(area) > 50 else ")"))
         self.net_lbl.setText(f"{self.prop_mass_g():.2f} g")
         self.changed.emit()
 
@@ -140,6 +159,8 @@ class TestInfoForm(QtWidgets.QGroupBox):
              "prop_mass_g": round(self.prop_mass_g(), 3),
              "throat_mm": self.throat.value(), "exit_mm": self.exit.value(),
              "notes": self.notes.text()}
+        if self.after_burn:
+            m["throat_after_mm"] = self.throat_after.value()
         if self.test_type() == "bates":
             m.update(propellant=self.propellant.text().strip(),
                      grain_od_mm=self.od.value(), grain_id_mm=self.idd.value(),
@@ -164,6 +185,8 @@ class TestInfoForm(QtWidgets.QGroupBox):
                        ("grain_len_mm", self.length)):
             if m.get(key) is not None:
                 w.setValue(float(m[key]))
+        # a run without it was not measured: don't keep the value of the last run
+        self.throat_after.setValue(float(m.get("throat_after_mm") or 0))
         if m.get("n_grains"):
             self.n.setValue(int(m["n_grains"]))
         if m.get("test_type") == "bates":

@@ -54,6 +54,14 @@ def class_fraction(impulse_ns: float) -> float:
 TEST_TYPES = {"static": "Static fire", "bates": "Characterisation burn (BATES)"}
 
 
+def mean_throat_mm(before: float | None, after: float | None) -> float | None:
+    """The throat used for the results: the average of the diameters measured before and
+    after the burn (erosion), or the one before if it wasn't measured again."""
+    if not before:
+        return None
+    return (before + after) / 2 if after else before
+
+
 def grain_from_meta(meta: dict) -> dict | None:
     if meta.get("test_type") != "bates":
         return None
@@ -71,6 +79,7 @@ def analyze_meta(run: dict, meta: dict | None = None, **opts) -> dict:
     meta = dict(run.get("meta", {}), **(meta or {}))
     prop = meta.get("prop_mass_g")
     return analyze(run, prop / 1000 if prop else None, meta.get("throat_mm") or None,
+                   throat_after_mm=meta.get("throat_after_mm") or None,
                    exit_mm=meta.get("exit_mm") or None, grain=grain_from_meta(meta),
                    meta=meta, **opts)
 
@@ -118,7 +127,8 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
             threshold_pct: float = 5.0, smooth_ms: float = 0.0,
             pressure_unit: str | None = None, exit_mm: float | None = None,
             grain: dict | None = None, gamma: float = 1.2, pressure_gauge: bool = True,
-            meta: dict | None = None) -> dict:
+            meta: dict | None = None, throat_after_mm: float | None = None) -> dict:
+    throat_before_mm, throat_mm = throat_mm, mean_throat_mm(throat_mm, throat_after_mm)
     t = np.asarray(run["t"], float)
     eng = np.array(run["eng"], float, copy=True)
     for j in range(eng.shape[1]):              # fill samples lost on the link/USB
@@ -216,6 +226,10 @@ def analyze(run: dict, prop_mass_kg: float | None = None, throat_mm: float | Non
         "baselines": baselines,
     }
 
+    if throat_before_mm and throat_after_mm:
+        res["throat_before_mm"], res["throat_after_mm"] = throat_before_mm, throat_after_mm
+        res["throat_mm"] = throat_mm
+        res["throat_area_change_pct"] = 100 * ((throat_after_mm / throat_before_mm) ** 2 - 1)
     if prop_mass_kg:
         res["prop_mass_kg"] = prop_mass_kg
         res["isp_s"] = impulse / (prop_mass_kg * G0)
@@ -331,7 +345,12 @@ def input_rows(res: dict) -> list[tuple[str, str]]:
             rows += [("Weighed mass (with liner)", g("weighed_g", "{:.2f}", "g")),
                      ("Liner mass", g("liner_g", "{:.2f}", "g"))]
     rows += [("Propellant mass", g("prop_mass_g", "{:.2f}", "g")),
-             ("Throat diameter", g("throat_mm", "{:.2f}", "mm")),
+             *([("Throat diameter before", g("throat_mm", "{:.2f}", "mm")),
+                ("Throat diameter after", g("throat_after_mm", "{:.2f}", "mm")),
+                ("Throat used (average)", _fmt(res, "throat_mm", "{:.3f}", "mm")),
+                ("Throat area change", _fmt(res, "throat_area_change_pct", "{:+.1f}", "%"))]
+               if "throat_after_mm" in res else
+               [("Throat diameter", g("throat_mm", "{:.2f}", "mm"))]),
              ("Exit diameter", g("exit_mm", "{:.2f}", "mm")),
              ("Thrust sensor", res.get("thrust_sensor")),
              ("Pressure sensor", res.get("pressure_sensor")),
@@ -553,6 +572,8 @@ def main(argv=None) -> None:
     ap.add_argument("file", help=".npz run file (or exported .csv)")
     ap.add_argument("--prop-g", type=float, help="propellant mass in grams")
     ap.add_argument("--throat-mm", type=float, help="nozzle throat diameter in mm")
+    ap.add_argument("--throat-after-mm", type=float,
+                    help="throat diameter measured after the burn; the average is used")
     ap.add_argument("--exit-mm", type=float, help="nozzle exit diameter in mm")
     ap.add_argument("--bates", nargs=4, type=float, metavar=("OD", "ID", "LEN", "N"),
                     help="characterisation burn: BATES grain OD, core ID, length [mm], count")
@@ -570,6 +591,8 @@ def main(argv=None) -> None:
         meta["prop_mass_g"] = a.prop_g
     if a.throat_mm is not None:
         meta["throat_mm"] = a.throat_mm
+    if a.throat_after_mm is not None:
+        meta["throat_after_mm"] = a.throat_after_mm
     if a.exit_mm is not None:
         meta["exit_mm"] = a.exit_mm
     if a.bates:

@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 
 from . import protocol as P
-from .config import apply_sensor, load_config
+from .config import MAX_POST_BURN_S, apply_sensor, load_config
 from .buzzer import BuzzerDriver
 from .hardware import make_buzzer, make_hardware, volts_to_eng
 from .runfile import Recorder
@@ -78,6 +78,7 @@ class StandNode:
         self.countdown_tared = False
         self.fire_start = 0.0
         self.postfire_end = 0.0
+        self.post_burn_s = float(cfg["recording"]["post_burn_s"])   # of the current test
         self.last_hb = 0.0
         self.seq = 0
         # events are sent 3 times (radio packets get lost); the station drops
@@ -324,7 +325,11 @@ class StandNode:
             if b["below"] is None:
                 b["below"] = now
             elif now - b["below"] >= r.get("burnout_hold_s", 1.0):
-                b["end"] = now + r.get("post_burn_s", 10.0)
+                b["end"] = now + self.post_burn_s
+                # the limit is for misfires: it must not cut this short. Still bounded,
+                # so a signal that keeps "relighting" can't record forever
+                self.postfire_end = max(self.postfire_end, min(
+                    b["end"], b["t0"] + r["post_fire_s"] + self.post_burn_s))
                 self.emit("burnout", peak_n=round(b["peak"], 1),
                           after_s=round(b["below"] - b["t0"], 2))
         elif f >= off:
@@ -437,6 +442,13 @@ class StandNode:
                     self._go_safe(cmd)
                     self._stop_recording_later(1.0)
                 return {"ok": True, "msg": f"SAFE (was {was})"}
+
+            if cmd == "arm" and self.state == SAFE:
+                pb = m.get("post_burn_s", self.cfg["recording"]["post_burn_s"])
+                if type(pb) not in (int, float) or not 0 <= pb <= MAX_POST_BURN_S:
+                    return {"ok": False, "msg": f"recording after burnout must be 0 to "
+                                                f"{MAX_POST_BURN_S} s, got {pb!r}"}
+                self.post_burn_s = float(pb)
 
             if cmd == "arm" and self.external:
                 if self.state != SAFE:

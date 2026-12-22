@@ -124,12 +124,13 @@ data_dir    = "runs_stand"
 # The test ends at burnout: once thrust has been below burnout_pct of its peak for
 # burnout_hold_s, the stand records post_burn_s more, then saves. post_fire_s is
 # the limit (also used for a misfire, or when there is no thrust channel).
-post_fire_s    = 30           # stop this long after ignition at the latest
+post_fire_s    = 30           # stop this long after ignition if there is no burnout
 end_on_burnout = true
 min_burn_s     = 0.5          # thrust must last this long to count (not the igniter kick)
 burnout_pct    = 5.0          # % of peak thrust
 burnout_hold_s = 1.0
-post_burn_s    = 10.0         # keep recording after burnout, in case it relights
+post_burn_s    = 5.0          # keep recording after burnout. This is the default: the
+                              # station can change it for each test (0 to 300 s)
 max_record_s = 600
 auto_tare      = true         # tare just before recording, and again just before ignition
 pre_ignition_s = 2.0          # the saved file starts this long before ignition

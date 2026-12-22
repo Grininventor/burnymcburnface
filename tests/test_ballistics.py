@@ -228,3 +228,52 @@ def test_update_meta_keeps_data(tmp_path):
     assert r["meta"] == {"motor": "M", "prop_mass_g": 1.0, "test_type": "bates",
                          "grain_od_mm": 50.0}
     assert np.array_equal(r["volts"], v.astype(float)) and r["events"][0]["event"] == "x"
+
+
+# ------------------------------------------------------------------ nozzle erosion
+
+def test_eroded_throat_uses_the_average_diameter(tmp_path):
+    from staticfire.analysis import input_rows
+    from staticfire.burnrate import burn_row
+    run, _, _ = synthetic_bates_run()                      # throat 11 mm, exit 22 mm
+    plain = analyze_meta(run)
+    res = analyze_meta(run, {"throat_after_mm": 12.0})
+    k = (11.5 / 11.0) ** 2
+    assert res["throat_mm"] == 11.5
+    assert res["c_star_m_s"] == pytest.approx(plain["c_star_m_s"] * k)
+    assert res["cf_avg"] == pytest.approx(plain["cf_avg"] / k)
+    assert res["kn_max"] == pytest.approx(plain["kn_max"] / k)
+    assert res["expansion_ratio"] == pytest.approx((22 / 11.5) ** 2)
+    for same in ("total_impulse_ns", "isp_s", "burn_rate_avg_mm_s", "n"):
+        assert res[same] == plain[same]
+    assert burn_row(res)["throat_mm"] == 11.5 and burn_row(plain)["throat_mm"] == 11.0
+    rows = dict(input_rows(res))
+    assert rows["Throat diameter before"] == "11.00 mm"
+    assert rows["Throat diameter after"] == "12.00 mm"
+    assert rows["Throat used (average)"] == "11.500 mm"
+    assert rows["Throat area change"] == "+19.0 %"
+    assert dict(input_rows(plain))["Throat diameter"] == "11.00 mm"
+    # 0 = not measured; measuring the same size changes nothing
+    assert analyze_meta(run, {"throat_after_mm": 0})["c_star_m_s"] == plain["c_star_m_s"]
+    assert analyze_meta(run, {"throat_after_mm": 11.0})["c_star_m_s"] == plain["c_star_m_s"]
+    # without the first diameter there is nothing to average
+    assert "c_star_m_s" not in analyze_meta(run, {"throat_mm": 0, "throat_after_mm": 12.0})
+
+
+def test_throat_after_burn_in_the_form():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6 import QtWidgets
+    from staticfire.testinfo import TestInfoForm
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # noqa: F841
+    before = TestInfoForm(require_choice=True)             # Test tab: not known yet
+    before.type.setCurrentIndex(before.type.findData("static"))
+    assert "throat_after_mm" not in before.get_meta()
+    assert not before.form.isRowVisible(before.throat_after)
+    f = TestInfoForm(after_burn=True)                      # Analysis tab
+    f.set_meta({"test_type": "static", "throat_mm": 8.0, "throat_after_mm": 8.5})
+    assert f.get_meta()["throat_after_mm"] == 8.5
+    assert "8.250 mm" in f.throat_lbl.text() and f.form.isRowVisible(f.throat_lbl)
+    f.set_meta({"test_type": "static", "throat_mm": 8.0})  # next run: not measured
+    assert f.get_meta()["throat_after_mm"] == 0
+    assert not f.form.isRowVisible(f.throat_lbl)

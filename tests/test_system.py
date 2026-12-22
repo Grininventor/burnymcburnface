@@ -90,6 +90,7 @@ def base_cfg(tmp_path):
     cfg["daq"]["rate_hz"] = 1000
     cfg["safety"]["countdown_s"] = 1
     cfg["recording"]["post_fire_s"] = 3.5
+    cfg["recording"]["post_burn_s"] = 0.5       # small files: the test link is slow
     cfg["recording"]["data_dir"] = str(tmp_path / "stand")
     cfg["station"]["data_dir"] = str(tmp_path / "station")
     return cfg
@@ -341,6 +342,7 @@ def _fire_and_wait(cl, timeout=45):
 def test_test_ends_at_burnout_not_timer(tmp_path):
     cfg = base_cfg(tmp_path)
     cfg["recording"]["post_fire_s"] = 30          # the limit; burnout should come first
+    cfg["recording"]["post_burn_s"] = 5.0
     node, th, cl = start_system(cfg)
     try:
         events = _fire_and_wait(cl)
@@ -348,8 +350,8 @@ def test_test_ends_at_burnout_not_timer(tmp_path):
         assert "burnout" in ev and "run_saved" in ev, [e["event"] for e in events]
         safe = ev["safe"]
         assert safe["reason"] == "test complete"
-        # sim burn ~2.2 s; + 1 s below threshold + 10 s tail, not 30 s
-        assert 11.0 < safe["t"] - ev["ignition"]["t"] < 17.0
+        # sim burn ~2.2 s; + 1 s below threshold + 5 s tail, not 30 s
+        assert 7.0 < safe["t"] - ev["ignition"]["t"] < 12.0
         assert ev["burnout"]["peak_n"] > 100
     finally:
         cl.stop(); node.running = False; th.join(2)
@@ -376,6 +378,7 @@ def test_relight_after_burnout_keeps_recording(tmp_path):
     be recorded and the test must end after the SECOND burnout."""
     cfg = base_cfg(tmp_path)
     cfg["recording"]["post_fire_s"] = 40
+    cfg["recording"]["post_burn_s"] = 5.0
     node, th, cl = start_system(cfg)
     node.daq.relight = (6.0, 1.0)          # quiet ~3.5 s after the first burn, then relights
     try:
@@ -386,8 +389,8 @@ def test_relight_after_burnout_keeps_recording(tmp_path):
         ign = next(e["t"] for e in events if e["event"] == "ignition")
         safe = next(e for e in events if e["event"] == "safe")
         assert safe["reason"] == "test complete"
-        # second burn ends ~7.4 s after the igniter fired, + 1 s + 10 s
-        assert 16.0 < safe["t"] - ign < 22.0
+        # second burn ends ~7.4 s after the igniter fired, + 1 s + 5 s
+        assert 11.0 < safe["t"] - ign < 17.0
         # and the relight is in the saved data
         run = next(e["name"] for e in events if e["event"] == "run_saved")
         from staticfire.runfile import load_run
@@ -407,6 +410,7 @@ def test_slow_ignition_igniter_kick_is_not_a_burn(tmp_path):
     ended (that would stop the recording ~11 s after it, before the motor)."""
     cfg = base_cfg(tmp_path)
     cfg["recording"]["post_fire_s"] = 40
+    cfg["recording"]["post_burn_s"] = 5.0
     node, th, cl = start_system(cfg)
     node.daq.igniter_spike = (60.0, 0.15)
     node.daq.ign_delay = 12.0
@@ -419,7 +423,7 @@ def test_slow_ignition_igniter_kick_is_not_a_burn(tmp_path):
         assert burnout["peak_n"] > 150                 # the motor's peak, not the kick's
         safe = next(e for e in events if e["event"] == "safe")
         assert safe["reason"] == "test complete"
-        # motor burns ~12-14.2 s after the igniter, + 1 s + 10 s
-        assert 23.0 < safe["t"] - ign < 29.0
+        # motor burns ~12-14.2 s after the igniter, + 1 s + 5 s
+        assert 18.0 < safe["t"] - ign < 24.0
     finally:
         cl.stop(); node.running = False; th.join(2)
