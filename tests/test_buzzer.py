@@ -148,3 +148,49 @@ def test_buzzer_check_program(fake_ljm, tmp_path, monkeypatch, capsys):   # noqa
     assert abs(w.count(1) - (3 + 2 + 9 + 1)) <= 1      # armed, countdown, ignition
     assert w[-1] == 0 and not fake_ljm.open
     assert not [e for e in fake_ljm.log if e[1] == "FIO0"]      # never the fire line
+
+
+def test_speaker_tone():
+    pytest.importorskip("PyQt6.QtMultimedia")
+    from staticfire.speaker import _Tone
+    t = _Tone(44100)
+    assert not t.samples(441).any()                          # silent when off
+    t.on = True
+    x = t.samples(4410).astype(float)
+    assert 10000 < np.abs(x).max() < 32767                   # loud, not clipped
+    assert np.abs(np.diff(x[:20])).max() < 1500              # no click at the start
+    f = np.fft.rfftfreq(x.size, 1 / 44100)[np.abs(np.fft.rfft(x)).argmax()]
+    assert f == pytest.approx(2800, abs=20)
+    t.on = False
+    t.samples(441)
+    assert not t.samples(441).any()
+
+
+def test_simulated_stand_uses_the_speaker_only_in_simulation(fake_ljm, tmp_path):  # noqa: F811
+    class Out:
+        error, state = "", False
+
+        def __init__(self):
+            self.calls = []
+
+        def set(self, on):
+            self.calls.append(on)
+
+        def close(self):
+            self.set(False)
+    for sim, mode, heard in ((True, "internal", True), (True, "external", False),
+                             (False, "internal", False)):
+        cfg = t7_cfg(tmp_path)
+        cfg["igniter"]["mode"] = mode
+        validate(cfg)
+        node = StandNode(cfg, simulate=sim, transport=_NullTransport())
+        node.speaker = out = Out()
+        th = threading.Thread(target=node.run, daemon=True)
+        th.start()
+        time.sleep(0.5)
+        node.last_hb = time.monotonic() + 1000
+        node.handle_cmd({"id": 1, "cmd": "arm", "meta": {}})
+        time.sleep(2.2)
+        node.running = False
+        th.join(3)
+        assert any(out.calls) == heard, (sim, mode)

@@ -97,6 +97,7 @@ class StandNode:
         self.running = False
         self.buzzer: BuzzerDriver | None = None
         self.buzzer_error = ""
+        self.speaker = None              # simulator: sounds on this computer instead
 
         rate = cfg["daq"]["rate_hz"]
         self.decim = max(1, int(round(rate / cfg["telemetry"]["rate_hz"])))
@@ -665,10 +666,11 @@ class StandNode:
     def _start_buzzer(self) -> None:
         # external mode: no outputs at all, and this program can't know when the other
         # system is armed
-        if not self.cfg["buzzer"]["line"] or self.external:
+        speaker = self.speaker if self.simulate else None
+        if self.external or not (speaker or self.cfg["buzzer"]["line"]):
             return
         try:
-            out, _ = make_buzzer(self.cfg, self.simulate, getattr(self.igniter, "dev", None))
+            out = speaker or make_buzzer(self.cfg, self.simulate, getattr(self.igniter, "dev", None))[0]
         except Exception as e:
             self.buzzer_error = str(e)
             log.error("no buzzer: %s", e)

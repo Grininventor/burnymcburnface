@@ -74,10 +74,33 @@ class StandWindow(QtWidgets.QMainWindow):
         except Exception as e:
             QtWidgets.QMessageBox.critical(self, "Stand", f"Could not start the stand:\n{e}")
             raise
+        if simulate:
+            self._add_speaker(lay)
         self.thread = threading.Thread(target=self.node.run, daemon=True)
         self.thread.start()
         self.timer = QtCore.QTimer(self, interval=200, timeout=self.refresh)
         self.timer.start()
+
+    def _add_speaker(self, lay) -> None:
+        """Simulator: the stand's buzzer sounds on this computer's speaker."""
+        try:
+            from .speaker import SpeakerBuzzer
+            spk = SpeakerBuzzer(self)
+        except Exception as e:
+            logging.getLogger("stand").warning("no buzzer sound: %s", e)
+            return
+        self.node.speaker = spk
+        self.chk_buzzer = QtWidgets.QCheckBox("Buzzer sounds on this computer")
+        self.chk_buzzer.setChecked(True)
+
+        def toggle(on):
+            spk.enabled = on
+            spk.set(spk.state)
+        self.chk_buzzer.toggled.connect(toggle)
+        if self.node.external:
+            self.chk_buzzer.setEnabled(False)
+            self.chk_buzzer.setText("Buzzer: not used with a separate ignition system")
+        lay.insertWidget(2, self.chk_buzzer)
 
     def refresh(self):
         n = self.node

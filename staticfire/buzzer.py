@@ -1,6 +1,7 @@
 """Warning buzzer at the stand, switched by one digital output of the DAQ.
 
     python -m staticfire.buzzer --config config.toml      # play all the sounds once
+    python -m staticfire.buzzer --speaker                 # the same, on this computer
 
   ARMED              short beep every 2 s
   COUNTDOWN          one beep per second; a quick triple beep at 3, 2 and 1
@@ -89,30 +90,52 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Play the buzzer sounds once. "
                                              "The fire line is not touched.")
     ap.add_argument("--config", default="config.toml")
+    ap.add_argument("--speaker", action="store_true",
+                    help="use this computer's speaker: no hardware or config needed")
+    ap.add_argument("--countdown", type=int, choices=(5, 10), default=5)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    cfg = load_config(a.config)
-    if not cfg["buzzer"]["line"]:
-        raise SystemExit("no buzzer: set [buzzer] line in the config")
+    wait, app = time.sleep, None
     try:
-        out, close = make_buzzer(cfg)
-    except Exception as e:
-        raise SystemExit(f"cannot use the buzzer output: {e}")
+        if a.speaker:
+            from PyQt6 import QtCore
+
+            from .speaker import SpeakerBuzzer
+            app = QtCore.QCoreApplication([])
+            out, close, name = SpeakerBuzzer(), lambda: None, "this computer's speaker"
+
+            def wait(s):
+                QtCore.QTimer.singleShot(int(s * 1000), app.quit)
+                app.exec()
+            wait(0.3)                               # let the sound output start
+        else:
+            cfg = load_config(a.config)
+            name = cfg["buzzer"]["line"]
+            if not name:
+                raise SystemExit("no buzzer: set [buzzer] line in the config, or use "
+                                 "--speaker to hear the sounds on this computer")
+            out, close = make_buzzer(cfg)
+    except (Exception, KeyboardInterrupt) as e:
+        raise SystemExit(f"cannot use the buzzer: {e}")
+    fire = 6 + a.countdown
     t0 = time.monotonic()
 
     def state():
         t = time.monotonic() - t0
         if t < 6:
             return "ARMED", 0.0
-        return ("COUNTDOWN", 11 - t) if t < 11 else ("FIRING", 0.0) if t < 12 else ("SAFE", 0.0)
+        if t < fire:
+            return "COUNTDOWN", fire - t
+        return ("FIRING", 0.0) if t < fire + 1 else ("SAFE", 0.0)
 
     drv = BuzzerDriver(out, "both", state, lambda m: print("ERROR:", m))
-    print(f"Buzzer on {cfg['buzzer']['line']}")
+    print(f"Buzzer on {name}")
     drv.start()
     try:
-        for name, dur in (("armed", 6), ("5 s countdown", 5), ("ignition", 1.1)):
-            print(" ", name)
-            time.sleep(dur)
+        for step, dur in (("armed", 6), (f"{a.countdown} s countdown", a.countdown),
+                          ("ignition", 1.1)):
+            print(" ", step, flush=True)
+            wait(dur)
     except KeyboardInterrupt:
         pass
     finally:

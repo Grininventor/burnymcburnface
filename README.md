@@ -244,6 +244,9 @@ put the camera (or its microphone) near the buzzer, or allow for the distance.
   while the T7 starts), source to GND, buzzer between its supply + and the drain. Put a
   diode across a siren or relay coil. A relay module works too, but it clicks.
 - It needs its **own** output: the same line as `fire_line` is refused.
+- **To hear it on your laptop first**, with no hardware:
+  `python -m staticfire.buzzer --speaker` (add `--countdown 10` for the long one). The
+  **Stand Simulator** app also plays it through the speaker during a simulated test.
 - Test it with `python -m staticfire.buzzer --config config.toml`, with the stand program
   closed. This never touches the fire line.
 - If it fails, the test can still go on; the station's log says so when you arm.
@@ -598,6 +601,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
 | `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
+| `staticfire/speaker.py` | the buzzer sounds on a computer's speaker |
 | `staticfire/direct.py` | T7 on the station computer: record only, no radio |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
