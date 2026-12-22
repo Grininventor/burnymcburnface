@@ -3,11 +3,11 @@
     python -m staticfire.buzzer --config config.toml      # play all the sounds once
 
   ARMED              short beep every 2 s
-  COUNTDOWN          one beep per second, then fast beeps for the last 3 s
+  COUNTDOWN          one beep per second; a quick triple beep at 3, 2 and 1
   FIRING             continuous tone while the igniter is on; it starts at T-0
 
-The start of the continuous tone is the sync point for video. The fast beeps end with
-0.1 s of silence, so that start is easy to find.
+Every beep or burst starts on the whole second. The start of the continuous tone is the
+sync point for video; the 0.6 s of silence before it makes it easy to find.
 
 The stand's own state drives it, in its own thread: no radio is involved, and a
 buzzer that fails can't delay or stop the firing logic. Silence does NOT mean safe.
@@ -25,7 +25,8 @@ from .hardware import make_buzzer
 log = logging.getLogger("buzzer")
 
 SHORT_S = 0.15
-FAST_S = 3.0        # fast beeps from here on
+BURST_FROM_S = 3.0                # bursts from here on
+BURST_N, BURST_BEEP_S = 3, 0.08   # beeps per burst; each beep and gap
 
 
 def wants_sound(state: str, remaining: float, now: float, sounds: str) -> bool:
@@ -35,9 +36,11 @@ def wants_sound(state: str, remaining: float, now: float, sounds: str) -> bool:
     if sounds == "armed":
         return False
     if state == "COUNTDOWN":
-        if remaining <= FAST_S:
-            return -remaining % 0.2 < 0.1
-        return -remaining % 1.0 < SHORT_S
+        t = -remaining % 1.0                    # time since the last whole second
+        if remaining > BURST_FROM_S:
+            return t < SHORT_S
+        n = int(t / BURST_BEEP_S)
+        return n < 2 * BURST_N and n % 2 == 0
     return state == "FIRING"
 
 
