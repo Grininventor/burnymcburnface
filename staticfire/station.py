@@ -166,6 +166,19 @@ class TestTab(QtWidgets.QWidget):
         sl = QtWidgets.QVBoxLayout(sbox)
         self.chk_clear = QtWidgets.QCheckBox("Range is clear, everyone at a safe distance")
         sl.addWidget(self.chk_clear)
+        self.cd_row = QtWidgets.QWidget()
+        cl_ = QtWidgets.QHBoxLayout(self.cd_row)
+        cl_.setContentsMargins(0, 0, 0, 0)
+        cl_.addWidget(QtWidgets.QLabel("Countdown:"))
+        self.cd_buttons = {}
+        for n in cfg["safety"]["countdown_options"]:
+            b = QtWidgets.QRadioButton(f"{n:g} s")
+            b.setChecked(n == cfg["safety"]["countdown_s"])
+            b.toggled.connect(lambda _: self.update_fire_button())
+            cl_.addWidget(b)
+            self.cd_buttons[n] = b
+        cl_.addStretch(1)
+        sl.addWidget(self.cd_row)
         row = QtWidgets.QHBoxLayout()
         self.b_arm = big_button("ARM", "#d68910")
         self.b_fire = big_button("FIRE", "#c0392b")
@@ -296,10 +309,10 @@ class TestTab(QtWidgets.QWidget):
         self.left_scroll.setMinimumHeight(120)
 
         self.voice = Voice(cfg["station"].get("voice_name", ""),
-                           int(cfg["safety"]["countdown_s"]), self)
+                           int(max(self.cd_buttons)), self)
         self.chk_voice.toggled.connect(lambda on: setattr(self.voice, "enabled", on))
         self.voice.enabled = self.chk_voice.isChecked()
-        self.caller = CountdownCaller(int(cfg["safety"]["countdown_s"]))
+        self.caller = CountdownCaller(int(max(self.cd_buttons)))
         self.last_link = None
         self.shift = False
         QtWidgets.QApplication.instance().installEventFilter(self)
@@ -309,6 +322,7 @@ class TestTab(QtWidgets.QWidget):
         self.collecting = False
         self.rec_t: list = []
         self.rec_d: list = []
+        self.shown_from: float | None = None
         self.frozen_at: float | None = None
 
         self.timer = QtCore.QTimer(self, interval=150, timeout=self.refresh)       # labels
@@ -398,12 +412,18 @@ class TestTab(QtWidgets.QWidget):
             self.update_fire_button()
         return False
 
+    def countdown_choice(self) -> float:
+        return next((n for n, b in self.cd_buttons.items() if b.isChecked()),
+                    self.cfg["safety"]["countdown_s"])
+
     def update_fire_button(self):
         st = self.cl.status
         ready = self.cl.link_ok and st.get("state") == "ARMED" and self.cl.arm_key is not None
-        cd = self.cfg["safety"]["countdown_s"]
+        cd = self.countdown_choice()
+        for b in self.cd_buttons.values():
+            b.setEnabled(st.get("state") not in ("COUNTDOWN", "FIRING", "POSTFIRE"))
         if ready and self.shift:
-            set_text(self.b_fire, f"FIRE  ({cd} s countdown)")
+            set_text(self.b_fire, f"FIRE  ({cd:g} s countdown)")
             style_button(self.b_fire, "#e74c3c")
         elif ready:
             set_text(self.b_fire, "hold SHIFT to fire")
@@ -417,8 +437,9 @@ class TestTab(QtWidgets.QWidget):
         if not self.shift_down():          # belt and braces: SHIFT must be held now
             self.say("FIRE ignored: hold SHIFT while clicking")
             return
-        self.say("FIRE sent")
-        self.run_cmd("fire", self.cl.fire)
+        cd = self.countdown_choice()
+        self.say(f"FIRE sent ({cd:g} s countdown)")
+        self.run_cmd("fire", lambda: self.cl.fire(cd))
 
     def do_abort(self):
         self.say("STOP sent" if self.mode == "external" else "ABORT sent")
@@ -482,6 +503,7 @@ class TestTab(QtWidgets.QWidget):
         self.go_live()
         self.collecting = True
         self.rec_t, self.rec_d = [], []
+        self.shown_from = None
 
     def freeze_on_run(self, name: str):
         """Recording ended: stop scrolling and show the whole recording."""
@@ -491,6 +513,9 @@ class TestTab(QtWidgets.QWidget):
         t = np.concatenate(self.rec_t)
         d = np.concatenate(self.rec_d)
         self.rec_t, self.rec_d = [], []
+        if self.shown_from is not None and np.any(t >= self.shown_from):
+            t, d = t[t >= self.shown_from], d[t >= self.shown_from]    # as in the saved file
+        self.shown_from = None
         for i, curve in self.curves.items():
             if i < d.shape[1]:
                 curve.setData(t, d[:, i])
@@ -532,6 +557,13 @@ class TestTab(QtWidgets.QWidget):
         e = ev.get("event")
         detail = {k: v for k, v in ev.items() if k not in ("event", "t")}
         self.say(f"[stand] {e} {json.dumps(detail) if detail else ''}")
+        pre = float(self.cfg["recording"]["pre_ignition_s"])
+        if e in ("ignition", "thrust_detected") and self.shown_from is None \
+                and self.collecting and pre > 0 and ev.get("t") is not None:
+            self.shown_from = ev["t"] - (pre if e == "ignition" else max(pre, 5.0))
+        if e == "auto_tare" and ev.get("check"):
+            self.say(f"CHECK {', '.join(ev['check'])}: the zero is over 10 % of the "
+                     "sensor's range. Something loaded, or a wiring fault?")
         v = self.voice
         if e == "armed":
             v.speak("armed")
@@ -576,6 +608,7 @@ class TestTab(QtWidgets.QWidget):
         ext = mode == "external"
         self.sbox.setTitle("Test (external ignition system)" if ext else "Firing")
         self.chk_clear.setVisible(not ext)
+        self.cd_row.setVisible(not ext)
         self.b_fire.setVisible(not ext)
         self.ext_note.setVisible(ext)
         # external mode: START TEST toggles into STOP RECORDING, so the separate

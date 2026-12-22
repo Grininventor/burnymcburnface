@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import tomllib
 from pathlib import Path
 
@@ -35,8 +36,14 @@ DEFAULTS: dict = {
     "safety": {
         "arm_timeout_s": 180,
         "link_timeout_s": 3.0,
-        "countdown_s": 10,
+        "countdown_s": 5,              # default, preselected in the station
+        "countdown_options": [5, 10],  # what the station can choose from
         "require_continuity": True,
+    },
+    "buzzer": {                   # warning buzzer at the stand, internal mode only
+        "line": "",               # digital output, "" = no buzzer
+        "active_low": False,
+        "sounds": "both",         # "armed", "countdown" or "both"
     },
     "recording": {
         "data_dir": "runs_stand",
@@ -47,6 +54,8 @@ DEFAULTS: dict = {
         "burnout_hold_s": 1.0,    # ... for this long
         "post_burn_s": 10.0,      # then record this much more (catches a relight)
         "max_record_s": 600,
+        "auto_tare": True,        # tare just before recording and just before ignition
+        "pre_ignition_s": 2.0,    # saved file starts this long before ignition (0 = at arming)
         "until_stop": False,      # external mode: record until STOP (direct mode sets this)
     },
     "telemetry": {
@@ -159,6 +168,12 @@ def validate(cfg: dict) -> None:
         c.setdefault("offset_v", 0.0)    # volts reading at zero load
         c.setdefault("tare", False)      # zero against pre-fire baseline
         c.setdefault("plot", True)
+    s = cfg["safety"]
+    opts = s["countdown_options"]
+    if not isinstance(opts, list) or not all(
+            type(n) in (int, float) and 1 <= n <= 60 for n in opts + [s["countdown_s"]]):
+        raise ValueError("countdown_s and countdown_options must be 1 to 60 seconds")
+    s["countdown_options"] = sorted({*opts, s["countdown_s"]})
     d = cfg["daq"]
     backend = d["backend"]
     agg = d["rate_hz"] * len(chans)
@@ -209,6 +224,18 @@ def validate(cfg: dict) -> None:
                            and cfg["analysis"]["thrust_channel"] in names):
             raise ValueError("external ignition mode needs an ignition_sense_channel "
                              "and/or detect_thrust_n > 0 with a thrust channel")
+    bz = cfg["buzzer"]
+    bz["line"] = bz["line"].strip()
+    if bz["sounds"] not in ("armed", "countdown", "both"):
+        raise ValueError('buzzer.sounds must be "armed", "countdown" or "both"')
+    if bz["line"]:
+        if backend == "labjack_t7" and bz["line"].upper()[:3] not in ("FIO", "EIO", "CIO", "MIO"):
+            raise ValueError('for the T7, buzzer.line must be like "FIO1"')
+        if backend == "ni6008" and not re.fullmatch(r"/?\w+/port\d+/line\d+", bz["line"], re.I):
+            raise ValueError('for the 6008, buzzer.line must be one line, like "Dev1/port0/line1"')
+        if bz["line"].strip("/").upper() == ig["fire_line"].strip().strip("/").upper():
+            raise ValueError("buzzer.line and igniter.fire_line are the same output: "
+                             "the buzzer would fire the igniter")
     cc = cfg["igniter"]["continuity_channel"]
     if cc and cc not in names:
         raise ValueError(f"continuity_channel {cc!r} is not a defined channel")

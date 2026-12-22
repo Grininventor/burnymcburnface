@@ -68,10 +68,20 @@ Firing sequence: **SAFE → ARMED → COUNTDOWN → FIRING → POSTFIRE → SAFE
   The station's ARM button also stays disabled until "range is clear" is ticked, and
   that box unticks itself after every test. Arming starts recording, so you get a
   pre-fire baseline.
+- **Automatic tare:** the stand tares just before every recording starts, and again
+  `pre_ignition_s` before ignition. The Tare button is still there for checking the sensors.
+  If a zero is over 10 % of a sensor's range, the station's log says **CHECK**: a tare would
+  hide a wiring fault or a load. Only the live values are tared; the file keeps raw volts.
+- **The saved file starts 2 s before ignition** (`pre_ignition_s`), or 5 s before the thrust
+  rise when there is no ignition signal to detect. Everything from arming is on disk until
+  then, and it is all kept if the test is aborted, misfires or the computer crashes.
+  Recordings started with the record button are never trimmed.
 - At the station, **FIRE** only works while SHIFT is held, so a stray click can't fire.
 - **FIRE** must include a random key that came back in the ARM reply. A stale or
   duplicated packet, or a second station, can't fire the motor.
-- **The countdown runs on the stand**, so radio lag can't shift T-0.
+- **The countdown runs on the stand**, so radio lag can't shift T-0. Choose 5 s (default)
+  or 10 s in the station. The stand refuses a length that isn't in its own config
+  (`countdown_s`, `countdown_options`).
 - **Automatic disarm** if there is no radio traffic for `link_timeout_s` (default 3 s),
   if nobody fires within `arm_timeout_s`, if continuity is lost, or if the DAQ fails.
   If the station laptop crashes or the radio drops during the countdown, the motor
@@ -209,6 +219,31 @@ the igniter open it reads 5 V, and with the sense line shorted it reads 0 V. The
 current is about 1 mA, far below any igniter's no-fire current. Tie the 6008 ground to
 the igniter battery's negative terminal so the reading has a reference. When the relay
 closes, the sense node goes above 5 V, which the 6008 can tolerate on the ±10 V range.
+
+### Warning buzzer (optional)
+
+A buzzer at the stand, set up in `[buzzer]`. The stand drives it from its own state, so it
+doesn't depend on the radio:
+
+| State | Sound |
+|---|---|
+| ARMED | short beep every 2 s |
+| Countdown | one long beep per second, then rapid beeps for the last 3 s |
+| Igniter on | continuous tone |
+
+`sounds = "armed"` or `"countdown"` keeps only one of them.
+
+- Use an **active** buzzer or siren (it sounds as soon as it gets power), not a bare speaker.
+- The T7's 3.3 V output can't power it. Switch it with a logic-level N-channel MOSFET
+  that turns fully on at 3.3 V: FIO1 → 100 Ω → gate, 10 kΩ from gate to GND (keeps it quiet
+  while the T7 starts), source to GND, buzzer between its supply + and the drain. Put a
+  diode across a siren or relay coil. A relay module works too, but it clicks.
+- It needs its **own** output: the same line as `fire_line` is refused.
+- Test it with `python -m staticfire.buzzer --config config.toml`, with the stand program
+  closed. This never touches the fire line.
+- If it fails, the test can still go on; the station's log says so when you arm.
+- **Silence does not mean safe.** It is off in external ignition mode, and a dead battery
+  or a broken wire is silent too.
 
 ### Other sensor types
 - 0.5–4.5 V ratiometric pressure sensors: `offset_v = 0.5`, `scale = full_scale / 4.0`,
@@ -458,10 +493,10 @@ Test procedure in the GUI:
      mass: it is subtracted.
 3. Connect the igniter and confirm continuity shows **OK**.
 4. Clear the range, insert the physical arm key, tick **Range is clear**, then press **ARM**.
-5. Hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held,
+5. Pick the **countdown** (5 or 10 s), then hold **SHIFT** and click **FIRE** (it only becomes clickable while SHIFT is held,
    and can't be pressed from the keyboard). Watch the countdown; **Esc / ABORT**
    stops it.
-   A voice calls out "Armed", the countdown ("Ten … One"), "Ignition", "Abort" and
+   A voice calls out "Armed", the countdown ("Five … One"), "Ignition", "Abort" and
    "Test complete". Untick **Voice announcements** to silence it.
 6. A few seconds after burnout, the stand stops recording. The station then downloads
    the file and shows the analysis. The plots stop scrolling and show the whole test;
@@ -557,6 +592,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
+| `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
 | `staticfire/direct.py` | T7 on the station computer: record only, no radio |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |

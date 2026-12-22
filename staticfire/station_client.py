@@ -123,10 +123,11 @@ class StationClient:
         self.arm_key = ack["key"]
         return ack
 
-    def fire(self) -> dict:
+    def fire(self, countdown_s: float | None = None) -> dict:
         if self.arm_key is None:
             raise CommandError("not armed from this station")
-        return self.command("fire", key=self.arm_key)
+        extra = {} if countdown_s is None else {"countdown": countdown_s}
+        return self.command("fire", key=self.arm_key, **extra)
 
     def abort(self) -> dict:
         """Abort is sent several times without waiting, then confirmed."""

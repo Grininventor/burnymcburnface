@@ -332,7 +332,8 @@ def _fire_and_wait(cl, timeout=45):
     time.sleep(0.5)
     cl.fire()
     t_end = time.time() + timeout
-    while not any(e["event"] == "run_saved" for e in events) and time.time() < t_end:
+    # both: a lost packet is sent again later, so they can arrive in either order
+    while not {"safe", "run_saved"} <= {e["event"] for e in events} and time.time() < t_end:
         time.sleep(0.1)
     return events
 

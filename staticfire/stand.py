@@ -45,7 +45,8 @@ import numpy as np
 
 from . import protocol as P
 from .config import apply_sensor, load_config
-from .hardware import make_hardware, volts_to_eng
+from .buzzer import BuzzerDriver
+from .hardware import make_buzzer, make_hardware, volts_to_eng
 from .runfile import Recorder
 from .transport import make_transport
 
@@ -74,6 +75,7 @@ class StandNode:
         self.arm_key: int | None = None
         self.arm_time = 0.0
         self.countdown_end = 0.0
+        self.countdown_tared = False
         self.fire_start = 0.0
         self.postfire_end = 0.0
         self.last_hb = 0.0
@@ -93,6 +95,8 @@ class StandNode:
         self.last_run = ""
         self.daq_error = ""
         self.running = False
+        self.buzzer: BuzzerDriver | None = None
+        self.buzzer_error = ""
 
         rate = cfg["daq"]["rate_hz"]
         self.decim = max(1, int(round(rate / cfg["telemetry"]["rate_hz"])))
@@ -197,6 +201,10 @@ class StandNode:
                     self._end_wait("no ignition detected (timeout)")
                 elif self.daq_error:
                     self._end_wait("hardware error")
+            if self.state == COUNTDOWN and not self.countdown_tared and \
+                    now >= self.countdown_end - self.cfg["recording"]["pre_ignition_s"]:
+                self.countdown_tared = True
+                self._auto_tare()
             if self.state == COUNTDOWN and now >= self.countdown_end:
                 self.state = FIRING
                 self.fire_start = now
@@ -330,8 +338,51 @@ class StandNode:
         if self.rec.active and self.rec.meta.get("auto"):
             threading.Timer(delay, self._finish_recording).start()
 
+    # without an ignition sense line only the thrust rise is known, and the igniter
+    # may have fired a while before that
+    PRE_THRUST_S = 5.0
+
+    def _keep_from(self) -> float | None:
+        """Where the saved file of a test starts: shortly before the (first) ignition.
+        None = keep everything: manual recordings, aborted tests and misfires."""
+        pre = float(self.cfg["recording"]["pre_ignition_s"])
+        if pre <= 0 or not self.rec.meta.get("auto"):
+            return None
+        for e in list(self.rec.events):
+            if e["event"] == "ignition":
+                return e["t"] - pre
+            if e["event"] == "thrust_detected":
+                return e["t"] - max(pre, self.PRE_THRUST_S)
+        return None
+
+    def _tare_now(self) -> bool:
+        """Zero the live values on the last ~2 s. The recorded volts don't change."""
+        if self._hist.shape[0] < 10:
+            return False
+        raw = volts_to_eng(self._hist, self.chans)
+        for j, c in enumerate(self.chans):
+            if c["tare"]:
+                v = float(np.nanmean(raw[:, j]))
+                if np.isfinite(v):
+                    self.tare[j] = v
+        return True
+
+    def _auto_tare(self) -> None:
+        if not self.cfg["recording"]["auto_tare"] or not self._tare_now():
+            return
+        if self.rec.active:
+            self.rec.meta["tare_live"] = self.tare.tolist()
+        zero, high = {}, []
+        for j, c in enumerate(self.chans):
+            if c["tare"]:
+                zero[c["name"]] = round(float(self.tare[j]), 2)
+                # a big zero may be a fault that the tare would hide
+                if abs(self.tare[j]) > 0.1 * abs(c["range_v"] * c["scale"]):
+                    high.append(c["name"])
+        self.emit("auto_tare", zero=zero, **({"check": high} if high else {}))
+
     def _finish_recording(self) -> None:
-        name = self.rec.stop()
+        name = self.rec.stop(self._keep_from())
         if name:
             self.last_run = name
             self.send_event({"event": "run_saved", "name": name})
@@ -391,6 +442,7 @@ class StandNode:
                     return {"ok": False, "msg": f"cannot start from {self.state}"}
                 if self.daq_error:
                     return {"ok": False, "msg": f"hardware error: {self.daq_error}"}
+                self._auto_tare()
                 if not self.rec.active:
                     self.rec.start(dict(m.get("meta", {}), auto=True, simulated=self.simulate,
                                         ignition="external", tare_live=self.tare.tolist()))
@@ -413,6 +465,7 @@ class StandNode:
                             "msg": f"hardware error: {self.daq_error or self.igniter.error}"}
                 if s["require_continuity"] and not self.continuity_ok():
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY"}
+                self._auto_tare()
                 if not self.rec.active:
                     meta = dict(m.get("meta", {}), auto=True, simulated=self.simulate,
                                 tare_live=self.tare.tolist())
@@ -421,37 +474,40 @@ class StandNode:
                 self.arm_time = time.monotonic()
                 self.state = ARMED
                 self.emit("armed", run=self.rec.name)
-                return {"ok": True, "msg": "ARMED", "key": self.arm_key, "run": self.rec.name}
+                return {"ok": True, "msg": "ARMED" + self._buzzer_note(), "key": self.arm_key, "run": self.rec.name}
 
             if cmd == "fire":
                 if self.state != ARMED:
                     return {"ok": False, "msg": f"not armed ({self.state})"}
                 if m.get("key") != self.arm_key:
                     return {"ok": False, "msg": "bad arm key"}
+                cd = m.get("countdown", s["countdown_s"])
+                if cd != s["countdown_s"] and cd not in s["countdown_options"]:
+                    return {"ok": False, "msg": f"countdown {cd!r} s is not allowed by the "
+                                                f"stand's config ({s['countdown_options']})"}
+                cd = float(cd)
                 if s["require_continuity"] and not self.continuity_ok():
                     self._go_safe("continuity lost")
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY - disarmed"}
-                cd = float(s["countdown_s"])
                 self.state = COUNTDOWN
                 self.countdown_end = time.monotonic() + cd
+                self.countdown_tared = False
                 self.emit("countdown", seconds=cd)
                 return {"ok": True, "msg": f"countdown {cd:.0f} s"}
 
             if cmd == "tare":
                 if self.state != SAFE:
                     return {"ok": False, "msg": "tare only when SAFE"}
-                if self._hist.shape[0] < 10:
+                if not self._tare_now():
                     return {"ok": False, "msg": "not enough data yet"}
-                raw = volts_to_eng(self._hist, self.chans)
-                for j, c in enumerate(self.chans):
-                    if c["tare"]:
-                        self.tare[j] = float(np.nanmean(raw[:, j]))
                 return {"ok": True, "msg": "tared",
                         "tare": dict(zip(self.names, self.tare.round(4).tolist()))}
 
             if cmd == "rec_start":
                 if self.rec.active:
                     return {"ok": False, "msg": "already recording"}
+                if self.state == SAFE:
+                    self._auto_tare()
                 name = self.rec.start(dict(m.get("meta", {}), auto=False,
                                            simulated=self.simulate))
                 return {"ok": True, "msg": f"recording {name}", "run": name}
@@ -605,6 +661,28 @@ class StandNode:
 
     SCREEN_S = 0.2
 
+    # ------------------------------------------------------------ buzzer
+    def _start_buzzer(self) -> None:
+        # external mode: no outputs at all, and this program can't know when the other
+        # system is armed
+        if not self.cfg["buzzer"]["line"] or self.external:
+            return
+        try:
+            out, _ = make_buzzer(self.cfg, self.simulate, getattr(self.igniter, "dev", None))
+        except Exception as e:
+            self.buzzer_error = str(e)
+            log.error("no buzzer: %s", e)
+            return
+        self.buzzer = BuzzerDriver(
+            out, self.cfg["buzzer"]["sounds"],
+            lambda: (self.state, self.countdown_end - time.monotonic()),
+            lambda msg: self.emit("buzzer_error", error=msg))
+        self.buzzer.start()
+
+    def _buzzer_note(self) -> str:
+        err = self.buzzer.error if self.buzzer else self.buzzer_error
+        return f"  (BUZZER NOT WORKING: {err})" if err else ""
+
     def _send_screen(self) -> None:
         """Status for the optional screen program (staticfire.screen) on this
         computer. Fire and forget: it can never block or stop the stand."""
@@ -623,6 +701,7 @@ class StandNode:
         status_dt = 1.0 / self.cfg["telemetry"]["status_hz"]
         next_status = 0.0
         next_screen = 0.0 if self.cfg["screen"]["enabled"] else float("inf")
+        self._start_buzzer()
         log.info("stand node running (%s), channels: %s",
                  "SIMULATOR" if self.simulate else self.cfg["daq"]["backend"], self.names)
         try:
@@ -651,6 +730,8 @@ class StandNode:
         self.running = False
         try:
             self.igniter.set(False)
+            if self.buzzer:
+                self.buzzer.stop()
             self.igniter.close()
         finally:
             if self.rec.active:

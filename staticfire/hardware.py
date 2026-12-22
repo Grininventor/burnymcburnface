@@ -29,6 +29,8 @@ class IgniterBase:
     in .error (the stand reports it); a failure to switch ON leaves state
     False so the stand never believes the igniter fired when it didn't."""
 
+    what = "igniter output"
+
     def __init__(self, cfg: dict):
         ig = cfg["igniter"]
         self.active_low = bool(ig["active_low"])
@@ -44,7 +46,7 @@ class IgniterBase:
             self.state = bool(on)
             self.error = ""
         except Exception as e:
-            self.error = f"igniter output: {e}"
+            self.error = f"{self.what}: {e}"
             log.error(self.error)
             self.state = False        # never report ON unless the write succeeded
 
@@ -283,9 +285,9 @@ class T7Igniter(IgniterBase):
         super().__init__(cfg)
         self.dev = dev
         ig = cfg["igniter"]
-        self.line = ig["fire_line"].upper()
+        self.line = ig["fire_line"].strip().upper()
         if not self.line[:3] in ("FIO", "EIO", "CIO", "MIO"):
-            raise ValueError(f"T7 fire_line must be like FIO0, got {ig['fire_line']!r}")
+            raise ValueError(f"T7 {self.what} must be like FIO0, got {ig['fire_line']!r}")
         self.open_drain = ig.get("open_drain", self.active_low)
         self.set(False)
         if self.error:
@@ -307,6 +309,59 @@ class T7Igniter(IgniterBase):
             self.set(False)
         finally:
             self.dev.close()
+
+
+# =================================================================== Buzzer
+
+def _buzzer_cfg(cfg: dict) -> dict:
+    """The buzzer is switched like the fire line, but on its own output."""
+    b = cfg["buzzer"]
+    return {"igniter": {"fire_line": b["line"], "active_low": b["active_low"]}}
+
+
+class T7Buzzer(T7Igniter):
+    what = "buzzer output"
+
+    def __init__(self, cfg: dict, dev: T7Device):
+        super().__init__(_buzzer_cfg(cfg), dev)
+
+    def close(self) -> None:
+        self.set(False)           # the T7 stays open: the igniter or DAQ closes it
+
+
+class NiBuzzer(NiIgniter):
+    what = "buzzer output"
+
+    def __init__(self, cfg: dict):
+        super().__init__(_buzzer_cfg(cfg))
+
+
+class SimBuzzer(IgniterBase):
+    what = "buzzer output"
+
+    def __init__(self, cfg: dict):
+        super().__init__(_buzzer_cfg(cfg))
+
+    def _write(self, on: bool) -> None:
+        pass
+
+    def close(self) -> None:
+        self.set(False)
+
+
+def make_buzzer(cfg: dict, simulate: bool = False, dev: T7Device | None = None):
+    """Returns (output, close). dev: the T7 connection to share, if already open."""
+    if simulate:
+        return SimBuzzer(cfg), lambda: None
+    if cfg["daq"]["backend"] == "ni6008":
+        return NiBuzzer(cfg), lambda: None
+    own = T7Device(cfg) if dev is None else None
+    try:
+        return T7Buzzer(cfg, dev or own), own.close if own else lambda: None
+    except Exception:
+        if own:
+            own.close()
+        raise
 
 
 # =================================================================== Simulator

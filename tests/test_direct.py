@@ -73,3 +73,122 @@ def test_config_choice(tmp_path, monkeypatch):
     assert p.read_text(encoding="utf-8").endswith("# mine\n")      # never overwritten
     cfg = direct.direct_config(str(p), "ETHERNET", "192.168.1.50")
     assert cfg["daq"]["device"] == "192.168.1.50" and cfg["igniter"]["mode"] == "external"
+
+
+# ------------------------------------------------------ automatic tare and trimming
+
+class _Null:
+    def write(self, data): pass
+    def read(self, timeout=0.05):
+        time.sleep(timeout)
+        return b""
+    def close(self): pass
+
+
+def start_node(tmp_path, mode="internal", **rec):
+    from staticfire.config import load_config, validate
+    cfg = load_config(ROOT / "config.t7.example.toml")
+    cfg["recording"].update(data_dir=str(tmp_path), post_burn_s=0.5, **rec)
+    cfg["igniter"]["mode"] = mode
+    cfg["screen"]["enabled"] = False
+    cfg["safety"]["link_timeout_s"] = 1000
+    validate(cfg)
+    node = StandNode(cfg, simulate=True, transport=_Null())
+    node.last_hb = time.monotonic()
+    ev = []
+    send = node.send_event
+    node.send_event = lambda e: (ev.append(e), send(e))
+    th = threading.Thread(target=node.run, daemon=True)
+    th.start()
+    time.sleep(1.0)
+    return cfg, node, th, ev
+
+
+def names(ev):
+    return [e["event"] for e in ev]
+
+
+def test_auto_tare_and_file_starts_before_ignition(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    cfg["safety"]["countdown_s"] = 3
+    try:
+        key = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {"motor": "x"}})["key"]
+        assert names(ev)[:2] == ["auto_tare", "armed"]
+        assert node.tare[0] == pytest.approx(2.0, abs=0.5)          # simulated 2 N preload
+        time.sleep(2)                                               # waiting while armed
+        node.tare[0] = 99.0                                         # drift since arming
+        node.handle_cmd({"id": 2, "cmd": "fire", "key": key})
+        assert wait_for(lambda: "ignition" in names(ev), 6)
+        assert names(ev).count("auto_tare") == 2
+        assert node.tare[0] == pytest.approx(2.0, abs=0.5)
+        assert wait_for(lambda: "run_saved" in names(ev), 12)
+    finally:
+        node.running = False
+        th.join(5)
+    run = load_run(str(tmp_path / node.last_run))
+    t_ign = next(e["t"] for e in run["events"] if e["event"] == "ignition")
+    assert t_ign == pytest.approx(2.0, abs=0.01) and run["t"][0] == 0
+    assert run["meta"]["trimmed_s"] == pytest.approx(3.0, abs=0.4)
+    assert next(e["t"] for e in run["events"] if e["event"] == "armed") < 0
+    res = analyze(run)
+    assert 200 < res["total_impulse_ns"] < 330
+    assert res["ignition_delay_s"] == pytest.approx(0.35, abs=0.1)
+
+
+def test_aborted_and_manual_recordings_are_kept_whole(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    cfg["safety"]["countdown_s"] = 60
+    try:
+        key = node.handle_cmd({"id": 1, "cmd": "arm", "meta": {}})["key"]
+        node.handle_cmd({"id": 2, "cmd": "fire", "key": key})
+        time.sleep(2)
+        node.handle_cmd({"id": 3, "cmd": "abort"})
+        assert wait_for(lambda: "run_saved" in names(ev), 5)
+        run = load_run(str(tmp_path / node.last_run))
+        assert run["t"][-1] > 2.5 and "trimmed_s" not in run["meta"]
+        # record button, with a sensor that reads half its range (fault or load)
+        node.daq._thrust = lambda tb: 2600.0 + 0 * tb
+        time.sleep(2.2)
+        ev.clear()
+        node.handle_cmd({"id": 4, "cmd": "rec_start"})
+        assert ev[0]["event"] == "auto_tare" and "thrust" in ev[0]["check"]
+        time.sleep(0.5)
+        name = node.handle_cmd({"id": 5, "cmd": "rec_stop"})["run"]
+        assert load_run(str(tmp_path / name))["eng"][:, 0].mean() > 2500       # raw data intact
+    finally:
+        node.running = False
+        th.join(5)
+
+
+def test_auto_tare_can_be_turned_off(tmp_path):
+    _, node, th, ev = start_node(tmp_path, auto_tare=False, pre_ignition_s=0)
+    try:
+        node.handle_cmd({"id": 1, "cmd": "rec_start"})
+        assert "auto_tare" not in names(ev) and not node.tare.any()
+        assert node._keep_from() is None
+    finally:
+        node.running = False
+        th.join(5)
+
+
+def test_countdown_choice(tmp_path):
+    cfg, node, th, ev = start_node(tmp_path)
+    assert cfg["safety"]["countdown_s"] == 5 and cfg["safety"]["countdown_options"] == [5, 10]
+
+    def fire(cid, **kw):
+        key = node.handle_cmd({"id": cid, "cmd": "arm", "meta": {}})["key"]
+        return node.handle_cmd({"id": cid + 1, "cmd": "fire", "key": key, **kw})
+    try:
+        for cid, kw, want in ((1, {}, 5), (11, {"countdown": 5}, 5), (21, {"countdown": 10}, 10)):
+            assert fire(cid, **kw)["ok"]
+            assert node.countdown_end - time.monotonic() == pytest.approx(want, abs=0.3)
+            node.handle_cmd({"id": cid + 2, "cmd": "abort"})
+        for i, bad in enumerate((0, -1, 7, "5", None, True, [5])):
+            cid = 100 + 10 * i
+            r = fire(cid, countdown=bad)
+            assert not r["ok"] and "not allowed" in r["msg"] and node.state == "ARMED", bad
+            node.handle_cmd({"id": cid + 2, "cmd": "abort"})
+        assert node.igniter.state is False and "ignition" not in names(ev)
+    finally:
+        node.running = False
+        th.join(5)

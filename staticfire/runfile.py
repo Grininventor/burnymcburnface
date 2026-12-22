@@ -158,7 +158,8 @@ class Recorder:
                 self.t_first = float(t[0])
             self.n += volts.shape[0]
 
-    def stop(self) -> str | None:
+    def stop(self, keep_from: float | None = None) -> str | None:
+        """Ends the recording. keep_from (stand time): leave out what came before."""
         with self.lock:
             if not self.active:
                 return None
@@ -167,7 +168,7 @@ class Recorder:
             name = self.name
             events = list(self.events)
             meta = dict(self.meta, stop_wall=time.strftime("%Y-%m-%d %H:%M:%S"))
-        return pack_bin(self.dir, name, events, meta)
+        return pack_bin(self.dir, name, events, meta, keep_from)
 
     def recover_orphans(self) -> list[str]:
         """Pack any .bin left behind by a crash."""
@@ -183,7 +184,8 @@ class Recorder:
                 for p in sorted(self.dir.glob("run_*.npz")) if ".tmp" not in p.name]
 
 
-def pack_bin(d: Path, name: str, events: list[dict], meta: dict | None) -> str:
+def pack_bin(d: Path, name: str, events: list[dict], meta: dict | None,
+             keep_from: float | None = None) -> str:
     side = json.loads((d / f"{name}.json").read_text())
     chans = side["channels"]
     if meta is None:
@@ -191,6 +193,11 @@ def pack_bin(d: Path, name: str, events: list[dict], meta: dict | None) -> str:
     raw = np.fromfile(d / f"{name}.bin", dtype="<f8")
     ncol = len(chans) + 1
     raw = raw[: (raw.size // ncol) * ncol].reshape(-1, ncol)
+    if keep_from is not None and raw.size:
+        i = int(np.searchsorted(raw[:, 0], keep_from))
+        if 0 < i < len(raw):          # earlier events (armed, ...) get negative times
+            meta = dict(meta, trimmed_s=round(float(raw[i, 0] - raw[0, 0]), 3))
+            raw = raw[i:]
     t0 = raw[0, 0] if raw.size else 0.0
     t = raw[:, 0] - t0
     for e in events:

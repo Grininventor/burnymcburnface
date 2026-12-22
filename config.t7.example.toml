@@ -188,8 +188,16 @@ continuity_max_v   = 3.5      # (open circuit reads ~5 V, shorted sense line ~0 
 [safety]
 arm_timeout_s      = 180      # auto-disarm if not fired within this time
 link_timeout_s     = 3.0      # auto-disarm if no radio traffic for this long
-countdown_s        = 10       # countdown runs on the STAND after FIRE
+countdown_s        = 5        # default countdown; it runs on the STAND after FIRE
+countdown_options  = [5, 10]  # choices in the station
 require_continuity = true
+
+# Optional warning buzzer at the stand, on its own output (see README). Not used in
+# external ignition mode. Test it with:  python -m staticfire.buzzer --config config.toml
+[buzzer]
+line               = ""       # e.g. "FIO1"; "" = no buzzer
+active_low         = false    # true for a relay module that switches ON when its input is LOW
+sounds             = "both"   # "armed", "countdown" or "both"
 
 [recording]
 data_dir    = "runs_stand"    # better on a USB stick/SSD than the Pi SD card
@@ -203,6 +211,9 @@ burnout_pct    = 5.0          # % of peak thrust
 burnout_hold_s = 1.0
 post_burn_s    = 10.0         # keep recording after burnout, in case it relights
 max_record_s = 600
+auto_tare      = true         # tare just before recording, and again just before ignition
+pre_ignition_s = 2.0          # the saved file starts this long before ignition
+                              # (0 = keep everything from arming)
 
 [telemetry]
 rate_hz   = 50                # live data rate sent over the radio
