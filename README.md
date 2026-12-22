@@ -1,4 +1,4 @@
-# Hold My Igniter: static fire DAQ with NI USB-6008 / LabJack T7 + radio ignition
+# Burny McBurnface: static fire DAQ with NI USB-6008 / LabJack T7 + radio ignition
 
 Records solid-motor static fires with an NI USB-6008 (stand laptop) or a LabJack T7
 (stand laptop or Raspberry Pi), fires the igniter over a radio
@@ -583,7 +583,7 @@ a test. **It is not a safety indicator:** the arm key makes the stand safe to ap
 the screen. If the stand program stops it shows NO DATA, and the dots at the bottom right
 stop moving if the screen freezes.
 
-To see it on any computer: `pip install pygame-ce`, then run the stand and
+The simulator app shows the same screen. To see it full size on any computer, run the stand and
 `python -m staticfire.screen --config config.toml --window`.
 
 ### Stand: laptop + NI USB-6008
@@ -607,9 +607,9 @@ differ between the two machines.
 
 Two apps can be built for macOS, so you can test without a terminal:
 
-- **Hold My Igniter.app**: the ground station GUI.
-- **Hold My Igniter Stand Simulator.app**: a simulated stand (no hardware) with a small
-  status and log window. Run both at once for a complete test on one Mac.
+- **Burny McBurnface.app**: the ground station GUI.
+- **Burny McBurnface Stand Simulator.app**: a simulated stand (no hardware). Its window
+  shows the same screen as the Pi, and the log. Run both at once for a complete test on one Mac.
 
 Build them (about a minute; the results land in `dist/`):
 ```bash
@@ -632,7 +632,7 @@ Notes:
   Gatekeeper.
 - The real stand (6008 or T7) isn't packaged as an app: on the Pi it runs headless as
   a service (see Installation). `python -m staticfire.stand_gui --config config.toml`
-  gives it the same status window on a desktop computer.
+  gives it the same window on a desktop computer.
 
 ## Running
 
@@ -859,7 +859,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `tests/test_backends.py` | 6008 and T7 backends against fake drivers (config, fire line, lost samples) |
 | `config.example.toml` / `config.t7.example.toml` | starting configs for the 6008 / the T7 |
 | `docs/staticfire-stand.service` | systemd unit to start the stand node at boot on a Pi |
-| `staticfire/stand_gui.py` | status/log window around the stand node (used by the simulator app) |
+| `staticfire/stand_gui.py` | window with the stand screen and log around the stand node (used by the simulator app) |
 | `staticfire/appsupport.py` | config location for the Mac apps (`~/Documents/StaticFire`) |
 | `packaging/` | Mac app entry points and `build_mac.sh` |
 

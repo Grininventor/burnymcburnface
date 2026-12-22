@@ -919,21 +919,26 @@ class StandNode:
         err = self.buzzer.error if self.buzzer else self.buzzer_error
         return f"  (BUZZER NOT WORKING: {err})" if err else ""
 
+    def screen_status(self) -> dict:
+        """What staticfire.screen draws: the status, with the radio link and the weather."""
+        st = self.status()
+        now = time.monotonic()
+        quiet = now - self.last_hb if self.last_hb > 0 else None     # None: never heard
+        st["link"] = quiet is not None and quiet < self.cfg["safety"]["link_timeout_s"]
+        st["link_s"] = None if quiet is None else round(quiet, 1)
+        if self.daq_error:                    # never show the last values as if they were live
+            st["vals"], st["cont"] = [], None
+        if self.weather:
+            if now >= self._screen_wx[0]:
+                self._screen_wx = (now + 1.0, self._wx())
+            st["wx"] = self._screen_wx[1]
+        return st
+
     def _send_screen(self) -> None:
         """Status for the optional screen program (staticfire.screen) on this
         computer. Fire and forget: it can never block or stop the stand."""
         try:
-            st = self.status()
-            now = time.monotonic()
-            quiet = now - self.last_hb if self.last_hb > 0 else None     # None: never heard
-            st["link"] = quiet is not None and quiet < self.cfg["safety"]["link_timeout_s"]
-            st["link_s"] = None if quiet is None else round(quiet, 1)
-            if self.daq_error:                # never show the last values as if they were live
-                st["vals"], st["cont"] = [], None
-            if self.weather:
-                if now >= self._screen_wx[0]:
-                    self._screen_wx = (now + 1.0, self._wx())
-                st["wx"] = self._screen_wx[1]
+            st = self.screen_status()
             self._screen_sock.sendto(json.dumps(st).encode(), self._screen_addr)
         except Exception as e:
             log.debug("screen: %s", e)

@@ -1,28 +1,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c4678"/><stop offset="1" stop-color="#0b1220"/></linearGradient>
-    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff8a4a"/><stop offset="0.45" stop-color="#f2561b"/><stop offset="1" stop-color="#b93a0c"/></linearGradient>
-    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#dfe7f7"/><stop offset="1" stop-color="#8798b8"/></linearGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#ee5a1c"/></linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f7ff"/><stop offset="1" stop-color="#93a4c4"/></linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
-  <!-- stand -->
-  <g stroke="#9ba9c2" stroke-width="34" stroke-linecap="round" fill="none">
-    <path d="M330 440 V800 M694 440 V800 M330 640 L222 800 M694 640 L802 800"/>
-  </g>
-  <rect x="180" y="786" width="664" height="50" rx="25" fill="#dfe7f7"/>
-  <!-- fuse, out of the nozzle -->
-  <path d="M512 380 C512 250 560 200 620 226 C672 250 690 300 742 262" fill="none" stroke="#e8d5b0" stroke-width="22" stroke-linecap="round"/>
-  <!-- motor, nozzle up -->
-  <path d="M424 318 H600 L556 420 H468 Z" fill="url(#steel)"/>
-  <rect x="392" y="408" width="240" height="378" rx="44" fill="url(#body)"/>
-  <!-- straps -->
-  <g fill="#14203a"><rect x="318" y="452" width="388" height="40" rx="12"/><rect x="318" y="704" width="388" height="40" rx="12"/></g>
-  <g fill="#dfe7f7"><circle cx="340" cy="472" r="11"/><circle cx="684" cy="472" r="11"/><circle cx="340" cy="724" r="11"/><circle cx="684" cy="724" r="11"/></g>
-  <!-- face: it has seen the fuse -->
-  <circle cx="458" cy="568" r="52" fill="#fff"/><circle cx="568" cy="568" r="52" fill="#fff"/>
-  <circle cx="478" cy="546" r="22" fill="#0b1220"/><circle cx="588" cy="546" r="22" fill="#0b1220"/>
-  <ellipse cx="514" cy="660" rx="24" ry="20" fill="#0b1220"/>
-  <!-- spark -->
-  <path d="M752 150 L772 220 L836 184 L804 250 L874 268 L804 290 L838 354 L772 320 L752 388 L730 320 L664 354 L700 290 L630 268 L700 250 L666 184 L730 220 Z" fill="#ffb454"/>
-  <circle cx="752" cy="269" r="38" fill="#fff6dc"/>
+  <!-- tail -->
+  <path d="M610 650 C720 660 730 560 712 500 C700 440 740 380 806 350 C872 440 872 640 740 680 C690 696 640 690 610 680 Z" fill="url(#fur)"/>
+  <path d="M806 350 C842 398 856 456 850 512 C820 480 800 500 780 470 C762 490 734 476 712 486 C702 436 742 380 806 350 Z" fill="#fff6ea"/>
+  <!-- body -->
+  <ellipse cx="500" cy="610" rx="140" ry="128" fill="url(#fur)"/>
+  <path d="M500 500 C570 520 584 620 556 720 H444 C416 620 430 520 500 500 Z" fill="#fff6ea"/>
+  <!-- ears -->
+  <path d="M308 340 L296 146 L456 236 Z M692 340 L704 146 L544 236 Z" fill="url(#fur)"/>
+  <path d="M296 146 L301 226 L364 184 Z M704 146 L699 226 L636 184 Z" fill="#14203a"/>
+  <path d="M340 290 L334 226 L400 250 Z M660 290 L666 226 L600 250 Z" fill="#fff6ea"/>
+  <!-- head: wide cheeks, pointed chin -->
+  <path d="M500 214 C610 214 690 266 716 384 C660 400 600 470 500 540 C400 470 340 400 284 384 C310 266 390 214 500 214 Z" fill="url(#fur)"/>
+  <path d="M284 384 C340 372 420 372 462 440 Q480 470 500 470 Q520 470 538 440 C580 372 660 372 716 384 C660 400 600 470 500 540 C400 470 340 400 284 384 Z" fill="#fff6ea"/>
+  <!-- eyes -->
+  <circle cx="420" cy="350" r="56" fill="#fff"/><circle cx="580" cy="350" r="56" fill="#fff"/>
+  <circle cx="424" cy="352" r="19" fill="#0b1220"/><circle cx="576" cy="352" r="19" fill="#0b1220"/>
+  <path d="M370 272 L426 258 M630 272 L574 258" stroke="#8f3209" stroke-width="16" stroke-linecap="round"/>
+  <!-- nose, worried mouth -->
+  <path d="M470 432 Q500 418 530 432 Q526 464 500 470 Q474 464 470 432 Z" fill="#0b1220"/>
+  <path d="M462 500 Q475 484 488 498 Q500 484 512 498 Q525 484 538 500" fill="none" stroke="#0b1220" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- rocket -->
+  <path d="M600 790 L700 868 H748 L716 780 Z" fill="#f2561b"/>
+  <path d="M300 660 H706 V800 H300 Z" fill="url(#steel)"/>
+  <path d="M300 660 V800 Q208 792 156 730 Q208 668 300 660 Z" fill="#f2561b"/>
+  <path d="M706 676 L768 652 V808 L706 784 Z" fill="#5c6b88"/>
+  <path d="M780 666 Q850 680 900 730 Q850 780 780 794 Z" fill="#ffb454"/><path d="M780 700 Q820 712 846 730 Q820 748 780 760 Z" fill="#fff6dc"/>
+  <!-- paws, holding on -->
+  <ellipse cx="420" cy="672" rx="44" ry="34" fill="#14203a"/><ellipse cx="580" cy="672" rx="44" ry="34" fill="#14203a"/>
 </svg>

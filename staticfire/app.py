@@ -257,7 +257,7 @@ class MainWindow(QtWidgets.QMainWindow):
         pic = QtWidgets.QLabel()
         pic.setPixmap(theme.app_icon().pixmap(44, 44))
         brand.addWidget(pic)
-        brand.addWidget(label(f"Hold My<br><span style='color:{theme.DARK['accent']}'>Igniter"
+        brand.addWidget(label(f"Burny<br><span style='color:{theme.DARK['accent']}'>McBurnface"
                               "</span>", "brand"), 1)
         nl.addLayout(brand)
         nl.addSpacing(14)
@@ -387,7 +387,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                      "settings": self.settings_page,
                                      "weather": self.weather_page}.get(key, self.fire))
         self.stack.setFocus()                # not on the first button or card
-        self.setWindowTitle("Hold My Igniter: " + {**dict(PAGES), **DAQ_PAGES}[key] + (
+        self.setWindowTitle("Burny McBurnface: " + {**dict(PAGES), **DAQ_PAGES}[key] + (
             " (SIMULATOR)" if key == "local" and self.node and self.node.simulate else ""))
 
     def show_run(self, path: str) -> None:

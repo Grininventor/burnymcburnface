@@ -3,3 +3,4 @@ pyserial>=3.5
 matplotlib>=3.7
 PyQt6>=6.5
 pyqtgraph>=0.13
+pygame-ce             # the stand screen in the simulator window

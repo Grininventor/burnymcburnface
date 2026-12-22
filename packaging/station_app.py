@@ -1,4 +1,4 @@
-"""Entry point for the "Hold My Igniter" Mac app."""
+"""Entry point for the "Burny McBurnface" Mac app."""
 import os
 from pathlib import Path
 

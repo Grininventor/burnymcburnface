@@ -101,3 +101,32 @@ def test_draws_every_state(tmp_path):
                status(daq_err="x" * 300)):
         scr.draw(screen.view(st, CHANS), 1, "12:00:00    192.168.1.20    20.0 GB free", False)
         assert scr.img.get_at((5, 5))[:3] == screen.view(st, CHANS)["color"]
+
+
+def test_simulator_window_shows_the_same_screen(tmp_path, monkeypatch):
+    pytest.importorskip("pygame")
+    from PyQt6 import QtWidgets
+
+    from staticfire import stand_gui
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(stand_gui.StandWindow, "_add_speaker", lambda *a: None)     # silent
+    monkeypatch.setattr(stand_gui, "StandNode", lambda cfg, simulate: StandNode(
+        cfg, simulate=simulate, transport=_Null()))
+    cfg = load_config(ROOT / "config.t7.example.toml")
+    cfg["recording"]["data_dir"] = str(tmp_path)
+    cfg["screen"]["enabled"] = False
+    w = stand_gui.StandWindow(cfg, simulate=True)
+    w.show()
+    try:
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        assert w.screen.view["title"] == "SAFE" and w.screen.view["wx"]["wind_ms"] >= 0
+        assert w.screen.img.pixelColor(5, 5).getRgb()[:3] == screen.OK
+        w.node.running = False
+        w.thread.join(5)
+        w.refresh()
+        assert w.screen.view["title"] == "NO DATA"
+    finally:
+        w.close()

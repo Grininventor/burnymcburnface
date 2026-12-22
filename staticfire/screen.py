@@ -105,6 +105,11 @@ def disk_text(folder: str) -> tuple[str, bool]:
     return f"{free:.1f} GB free", free < 1.0
 
 
+def footer_text(folder: str) -> tuple[str, bool]:
+    disk, low = disk_text(folder)
+    return f"{ip_address()}    {'DISK ALMOST FULL: ' if low else ''}{disk}", low
+
+
 class Screen:
     def __init__(self, pg):
         self.pg = pg
@@ -251,8 +256,7 @@ def main(argv=None) -> None:
         elif now - last > STALE_S:
             st = None
         if now >= next_slow:
-            disk, low = disk_text(cfg["recording"]["data_dir"])
-            footer = f"{ip_address()}    {'DISK ALMOST FULL: ' if low else ''}{disk}"
+            footer, low = footer_text(cfg["recording"]["data_dir"])
             next_slow = now + 5
         beat = int(now * 5)
         scr.draw(view(st, cfg["channels"]), beat,

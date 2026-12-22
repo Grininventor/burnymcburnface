@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the two Mac apps into dist/:
-#   "Hold My Igniter.app"         ground station GUI
-#   "Hold My Igniter Stand Simulator.app"  simulated stand, for testing without hardware
+#   "Burny McBurnface.app"         ground station GUI
+#   "Burny McBurnface Stand Simulator.app"  simulated stand, for testing without hardware
 # Usage:  packaging/build_mac.sh      (needs .venv with requirements-station.txt, requirements-stand-t7.txt + pyinstaller)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,11 +40,11 @@ build() {   # name  bundle-id  entry-script  [extra args]
     "$@" "$ROOT/$entry"
 }
 
-build "Hold My Igniter" "org.staticfire.station" packaging/station_app.py --hidden-import labjack.ljm
-build "Hold My Igniter Stand Simulator" "org.staticfire.standsim" packaging/stand_sim_app.py \
+build "Burny McBurnface" "org.staticfire.station" packaging/station_app.py --hidden-import labjack.ljm
+build "Burny McBurnface Stand Simulator" "org.staticfire.standsim" packaging/stand_sim_app.py \
   --exclude-module matplotlib --exclude-module pyqtgraph
 
-rm -rf "$DIST/Hold My Igniter" "$DIST/Hold My Igniter Stand Simulator"  # onedir leftovers
+rm -rf "$DIST/Burny McBurnface" "$DIST/Burny McBurnface Stand Simulator"  # onedir leftovers
 echo
 echo "Built:"
 du -sh "$DIST/"*.app
