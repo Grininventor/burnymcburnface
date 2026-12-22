@@ -10,4 +10,8 @@ def silent(monkeypatch):
         return
     # without rendered files the voice would fall back to the system's text-to-speech
     monkeypatch.setattr(voice.Voice, "_init_tts", lambda self: None)
+    # and nothing is asked from the internet
+    from staticfire import sitemap
+    monkeypatch.setattr(sitemap, "_maps", None)
+    monkeypatch.setattr(sitemap.Maps, "_start", lambda self, url, done: done(None, "no internet"))
     monkeypatch.setattr(voice.Voice, "speak", lambda self, key: None)

@@ -10,6 +10,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from . import theme, units, weather
 from .dashboard import TestCard, caption, set_style, set_text
+from .sitemap import SiteMap
 
 STALE_S = 5.0                # older values are not shown as if they were now
 
@@ -146,17 +147,64 @@ def show_missing(lbl: QtWidgets.QLabel, cl, w: dict) -> None:
     set_style(lbl, f"color:{theme.c('warn')};font-weight:bold")
 
 
-class WeatherPage(QtWidgets.QWidget):
+class GpsPanel(QtWidgets.QFrame):
+    """Where the stand is."""
+
     def __init__(self):
         super().__init__()
-        self.cl = None
+        self.setObjectName("panel")
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(14, 8, 14, 9)
+        col = QtWidgets.QVBoxLayout()
+        col.setSpacing(2)
+        lay.addLayout(col, 1)
+        col.addWidget(caption("GPS position"))
+        self.pos, self.info = QtWidgets.QLabel(), QtWidgets.QLabel()
+        self.pos.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        set_style(self.pos, "font-size:20px;font-weight:500")
+        self.info.setWordWrap(True)
+        col.addWidget(self.pos)
+        col.addWidget(self.info)
+        self.b_copy = QtWidgets.QPushButton("Copy")
+        self.b_copy.setToolTip("Copy the coordinates, to paste in a map or a message")
+        self.b_copy.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.b_copy.clicked.connect(
+            lambda: QtWidgets.QApplication.clipboard().setText(self.pos.text()))
+        lay.addWidget(self.b_copy, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+
+    def show_position(self, w: dict) -> None:
+        have, problem, color = "lat" in w, w.get("gps", ""), "muted"
+        info = []
+        if "alt_m" in w:
+            info.append(f"{units.text(w['alt_m'], 'm', 0)} above sea level")
+        if w.get("pos") == "config":
+            info.append("fixed position from the config file")
+        elif have and not problem:
+            color = "ok"
+            info = ["● Position found"] + info + (
+                [f"{w['sats']} satellites"] if "sats" in w else [])
+        if problem:
+            color = "warn"
+            info.append(f"GPS: {problem}" + (", this is the last known position"
+                                             if w.get("pos") == "GPS" else ""))
+        elif not have:
+            info.append("No GPS on the stand computer" if w else "No recent data from the stand")
+        set_text(self.pos, f"{w['lat']:.6f}, {w['lon']:.6f}" if have else "–")
+        set_text(self.info, "   ·   ".join(info))
+        set_style(self.info, f"color:{theme.c(color)}")
+        self.b_copy.setVisible(have)
+
+
+class WeatherView(QtWidgets.QWidget):
+    """Compass, values and GPS; with graphs: the last hour of wind too."""
+
+    def __init__(self, graphs: bool = True):
+        super().__init__()
         self.look = None
+        self.graphs = graphs
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(24, 20, 24, 16)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
-        title = QtWidgets.QLabel("Weather at the stand")
-        title.setObjectName("title")
-        outer.addWidget(title)
         self.note = QtWidgets.QLabel()
         self.note.setWordWrap(True)
         outer.addWidget(self.note)
@@ -170,18 +218,18 @@ class WeatherPage(QtWidgets.QWidget):
         lay.setSpacing(12)
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(12)
-        lay.addLayout(top)
+        lay.addLayout(top, 0 if graphs else 1)
         box = QtWidgets.QFrame()
         box.setObjectName("panel")
         bl = QtWidgets.QVBoxLayout(box)
         bl.setContentsMargins(16, 12, 16, 12)
-        self.compass = WindCompass(230)
+        self.compass = WindCompass(230 if graphs else 170)
         self.dir = QtWidgets.QLabel()
         self.dir.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         set_style(self.dir, "font-size:18px;font-weight:bold")
         bl.addWidget(self.compass, 1)
         bl.addWidget(self.dir)
-        box.setMinimumWidth(280)
+        box.setMinimumWidth(280 if graphs else 200)
         top.addWidget(box, 2)
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(12)
@@ -193,6 +241,16 @@ class WeatherPage(QtWidgets.QWidget):
             self.cards[key] = c = TestCard(text)
             grid.addWidget(c, i // 3, i % 3)
 
+        self.gps = GpsPanel()
+        lay.addWidget(self.gps)
+        self.last = QtWidgets.QLabel()
+        self.last.setObjectName("muted")
+        self.last.setWordWrap(True)
+        if graphs:
+            self._build_graphs(lay)
+        lay.addWidget(self.last)
+
+    def _build_graphs(self, lay) -> None:
         pg.setConfigOptions(antialias=True)
         self.graph = pg.GraphicsLayoutWidget()
         self.speed = self.graph.addPlot(row=0, col=0)
@@ -203,7 +261,8 @@ class WeatherPage(QtWidgets.QWidget):
             pl.showGrid(x=True, y=True, alpha=0.25)
             pl.setMenuEnabled(False)
             pl.getAxis("left").setWidth(62)
-            pl.getAxis("left").enableAutoSIPrefix(False)
+            for side in ("left", "bottom"):
+                pl.getAxis(side).enableAutoSIPrefix(False)
         self.dirs.setXLink(self.speed)
         self.speed.setLimits(yMin=0, minYRange=3)
         self.dirs.setYRange(0, 360, padding=0.16)
@@ -216,26 +275,12 @@ class WeatherPage(QtWidgets.QWidget):
         self.c_dirs = self.dirs.plot(pen=None, symbol="o", symbolSize=3, symbolPen=None,
                                      symbolBrush="#e67e22")
         self.graph.setMinimumHeight(200)
-        lay.addWidget(self.graph, 1)
-        self.place = QtWidgets.QLabel()
-        self.place.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.last = QtWidgets.QLabel()
-        for x in (self.place, self.last):
-            x.setObjectName("muted")
-            x.setWordWrap(True)
-            lay.addWidget(x)
-        self.timer = QtCore.QTimer(self, interval=500, timeout=self.refresh)
-
-    def showEvent(self, ev) -> None:
-        self.refresh()
-        self.timer.start()
-
-    def hideEvent(self, ev) -> None:
-        self.timer.stop()
-
-    def set_client(self, cl) -> None:
-        self.cl = cl
-        self.refresh()
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(self.graph, 3)
+        self.map = SiteMap()
+        row.addWidget(self.map, 2)
+        lay.addLayout(row, 1)
 
     def _colours(self) -> None:
         look = (theme.c("bg"), units.imperial())
@@ -249,8 +294,7 @@ class WeatherPage(QtWidgets.QWidget):
                 pl.getAxis(side).setTextPen(theme.c("text"))
         self.speed.setLabel("left", f"Wind [{weather.wind_value(0)[1]}]")
 
-    def refresh(self) -> None:
-        cl = self.cl
+    def refresh(self, cl) -> None:
         have = cl is not None and bool(cl.weather)
         self.body.setVisible(have)
         self.empty.setVisible(not have)
@@ -259,16 +303,15 @@ class WeatherPage(QtWidgets.QWidget):
             set_style(self.note, "")
             set_text(self.note, "Not connected to the stand." if cl is None else
                      "No link with the stand." if not cl.link_ok else
-                     "The stand has no weather sensors. Connect them to the stand computer and "
+                     "The stand has no weather sensors or GPS. Connect them to the stand computer and "
                      "set them in the [weather] section of its config file.")
             return
-        self._colours()
         w = current(cl)
         show_missing(self.note, cl, w)
         self.compass.show_wind(w)
         set_text(self.dir, direction_text(w))
         for key, name, sub in (("wind", "wind_ms", "now"), ("gust", "wind_gust_ms", "last minute"),
-                               ("avg", "wind_avg_ms", "last minute")):
+                               ("avg", "wind_avg_ms", "1 min")):
             v, u = weather.wind_value(w[name]) if name in w else ("–", "")
             if key == "avg" and "wind_avg_deg" in w:
                 sub += f", from {weather.compass(w['wind_avg_deg'])}"
@@ -283,26 +326,53 @@ class WeatherPage(QtWidgets.QWidget):
         v, u = weather.pressure_value(q) if q is not None else ("–", "")
         self.cards["press"].set_values(v, u, "", q is not None)
 
-        hist = np.array(list(cl.weather_hist), float).reshape(-1, 3)
-        x = (hist[:, 0] - time.monotonic()) / 60
-        self.c_speed.setData(x, hist[:, 1] * float(weather.wind_factor()))
-        ok = np.isfinite(hist[:, 2])
-        self.c_dirs.setData(x[ok], hist[ok, 2])
-        if self.speed.vb.autoRangeEnabled()[0]:          # until the user zooms
-            self.speed.setXRange(min(-1.0, float(x[0]) if len(x) else -1.0), 0, padding=0.01)
-            self.speed.vb.enableAutoRange(axis="x")
-
-        if "lat" in w:
-            s = f"Location: {w['lat']:.6f}, {w['lon']:.6f}"
-            if "alt_m" in w:
-                s += f", {w['alt_m']:.0f} m above sea level"
-            s += "  (GPS)" if w.get("pos") == "GPS" else "  (from the config file)"
-        else:
-            s = "Location: unknown. Connect a GPS, or set position in the config file"
-        set_text(self.place, s)
+        self.gps.show_position(w)
+        if self.graphs:
+            self._colours()
+            self._draw(cl)
+            self.map.show_position(w)
         d = cl.last_fired
         self.last.setVisible(d is not None)
         if d:
             set_text(self.last, f"Last firing, {time.strftime('%H:%M:%S', time.localtime(d['utc']))}: "
                      + (",  ".join(x for x in (weather.wind_text(d), weather.air_text(d)) if x)
                         or "no data") + f"   ·   {d['file']}")
+
+    def _draw(self, cl) -> None:
+        hist = np.array(list(cl.weather_hist), float).reshape(-1, 3)
+        x = (hist[:, 0] - time.monotonic()) / 60
+        self.c_speed.setData(x, hist[:, 1] * float(weather.wind_factor()))
+        ok = np.isfinite(hist[:, 2])
+        self.c_dirs.setData(x[ok], hist[ok, 2])
+        if self.speed.vb.autoRangeEnabled()[0]:          # until the user zooms
+            self.speed.setXRange(min(-2.0, float(x[0]) if len(x) else -2.0), 0, padding=0.01)
+            self.speed.vb.enableAutoRange(axis="x")
+
+
+class WeatherPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.cl = None
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 16)
+        lay.setSpacing(12)
+        title = QtWidgets.QLabel("Weather at the stand")
+        title.setObjectName("title")
+        lay.addWidget(title)
+        self.view = WeatherView()
+        lay.addWidget(self.view, 1)
+        self.timer = QtCore.QTimer(self, interval=500, timeout=self.refresh)
+
+    def showEvent(self, ev) -> None:
+        self.refresh()
+        self.timer.start()
+
+    def hideEvent(self, ev) -> None:
+        self.timer.stop()
+
+    def set_client(self, cl) -> None:
+        self.cl = cl
+        self.refresh()
+
+    def refresh(self) -> None:
+        self.view.refresh(self.cl)

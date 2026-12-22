@@ -1,14 +1,14 @@
 """The station app: one window with a side menu.
 
     Home       choose what to do
-    Station    recording and ignition over the radio
-    Ignition   ignition only over the radio, no test data is recorded
-    Weather    wind and air at the stand, live
-    DAQ        a T7 connected to this computer, recording only, no radio
+    DAQ        record a test: over the radio with the stand ("station"), or from a T7
+               connected to this computer ("local")
+    Ignition   fire anything over the radio, no test data is recorded
+    Launch     the same with the weather and location of the pad around it
+    Weather    wind, air and GPS at the stand, live
     Analysis, Settings
 
-There is one connection at a time: the radio (shared by Station and Ignition) or the
-T7. The menu locks while the stand is armed, and Esc is ABORT on every page.
+There is one connection at a time: the radio (shared by its pages) or the T7. The menu locks while the stand is armed, and Esc is ABORT on every page.
 """
 from __future__ import annotations
 
@@ -26,28 +26,39 @@ from .station import AnalysisTab, Bridge, FiringPage
 from .station_client import StationClient
 from .testinfo import UnitSpin
 from .voice import Voice, VoiceDialog
+from .sitemap import OfflineMaps, maps
 from .weather_page import WeatherPage
 
 log = logging.getLogger("app")
 
-PAGES = [("home", "Home"), ("station", "Station"), ("ignition", "Ignition"),
-         ("daq", "DAQ"), ("weather", "Weather"), ("analysis", "Analysis"), ("settings", "Settings")]
-FIRING_PAGES = ("station", "ignition", "daq")
+PAGES = [("home", "Home"), ("daq", "DAQ"), ("ignition", "Ignition"), ("launch", "Launch"),
+         ("weather", "Weather"), ("analysis", "Analysis"), ("settings", "Settings")]
+DAQ_PAGES = {"station": "Remote DAQ", "local": "Local DAQ"}      # chosen on the DAQ page
+FIRING_PAGES = (*DAQ_PAGES, "ignition", "launch")
 CARDS = [
-    ("station", "Station", "Record thrust and pressure at the stand and fire the motor, "
-                           "over the radio."),
-    ("ignition", "Ignition only", "Arm and fire over the radio. No test data is recorded."),
-    ("daq", "DAQ on this computer", "Record from a T7 connected to this computer. No radio "
-                                    "and no firing."),
+    ("daq", "DAQ", "Record a static fire: thrust, pressure, temperatures. Over the radio, or "
+                   "from a T7 on this computer."),
+    ("ignition", "Ignition", "Fire motors, launches, fireworks and more over the radio. No "
+                             "test data is recorded."),
+    ("launch", "Launch", "Launch control: ignition with the wind, weather and location of the "
+                         "pad on one page."),
+    ("weather", "Weather", "Wind, temperature, pressure and GPS position at the stand."),
     ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
+    ("settings", "Settings", "Units, colours, voice and files."),
+]
+DAQ_CARDS = [
+    ("station", "Remote DAQ", "The stand computer records and fires the motor. This computer "
+                              "controls it over the radio."),
+    ("local", "Local DAQ", "A T7 connected to this computer records. No radio and no firing: "
+                           "use it with a separate ignition system."),
 ]
 SETTINGS = {"units": "metric", "theme": "system", "live": "black", "start": "home"}
 CHOICES = {
     "units": [("Metric  (N, bar, mm, g)", "metric"), ("Imperial  (lbf, psi, in, lb)", "imperial")],
     "theme": [("Same as the system", "system"), ("Light", "light"), ("Dark", "dark")],
     "live": [("Black", "black"), ("White (easier to read in sunlight)", "white")],
-    "start": [("Home", "home"), ("Station", "station"), ("Ignition", "ignition"),
-              ("Analysis", "analysis")],
+    "start": [("Home", "home"), ("Remote DAQ", "station"), ("Ignition", "ignition"),
+              ("Launch", "launch"), ("Weather", "weather"), ("Analysis", "analysis")],
 }
 
 
@@ -75,12 +86,12 @@ class Card(QtWidgets.QPushButton):
         self.setObjectName("card")
         self.setAccessibleName(title)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self.setMinimumSize(300, 150)
+        self.setMinimumSize(300, 136)
         self.setMaximumHeight(160)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
                            QtWidgets.QSizePolicy.Policy.Expanding)
         lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setContentsMargins(22, 14, 22, 14)
         self.pic = QtWidgets.QLabel()
         for w in (self.pic, label(title, "cardtitle"), label(text, "muted", True)):
             w.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -92,29 +103,43 @@ class Card(QtWidgets.QPushButton):
         self.pic.setPixmap(theme.icon(self.key, theme.c("accent"), 30).pixmap(30, 30))
 
 
-class HomePage(QtWidgets.QWidget):
-    def __init__(self, main):
+class ChoicePage(QtWidgets.QWidget):
+    """A question and cards to answer it."""
+
+    def __init__(self, main, title: str, cards: list, info: str = ""):
         super().__init__()
-        outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(40, 36, 40, 24)
-        outer.addWidget(label("What do you want to do?", "title"))
-        self.info = label("", "muted", True)
-        outer.addWidget(self.info)
-        outer.addSpacing(16)
+        self.outer = QtWidgets.QVBoxLayout(self)
+        self.outer.setContentsMargins(40, 36, 40, 24)
+        self.outer.addWidget(label(title, "title"))
+        self.info = label(info, "muted", True)
+        self.outer.addWidget(self.info)
+        self.outer.addSpacing(16)
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(16)
         self.cards = []
-        for i, (key, title, text) in enumerate(CARDS):
-            card = Card(key, title, text)
+        for i, (key, name, text) in enumerate(cards):
+            card = Card(key, name, text)
             card.clicked.connect(lambda _, k=key: main.go(k))
             grid.addWidget(card, i // 2, i % 2)
             self.cards.append(card)
-        outer.addLayout(grid, 1)
-        self.b_sim = QtWidgets.QPushButton("Try the DAQ page without hardware (simulator)")
-        self.b_sim.clicked.connect(lambda: main.go("daq", sim=True))
-        outer.addSpacing(12)
-        outer.addWidget(self.b_sim, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
-        outer.addStretch(1)
+        self.outer.addLayout(grid, 1)
+        self.outer.addSpacing(12)
+
+
+class HomePage(ChoicePage):
+    def __init__(self, main):
+        super().__init__(main, "What do you want to do?", CARDS)
+        self.outer.addStretch(1)
+
+
+class DaqPage(ChoicePage):
+    def __init__(self, main):
+        super().__init__(main, "Where is the DAQ?", DAQ_CARDS,
+                         "To change it later, click DAQ again or Change DAQ in the menu.")
+        self.b_sim = QtWidgets.QPushButton("Try Local DAQ without hardware (simulator)")
+        self.b_sim.clicked.connect(lambda: main.go("local", sim=True))
+        self.outer.addWidget(self.b_sim, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
+        self.outer.addStretch(1)
 
 
 class SettingsPage(QtWidgets.QScrollArea):
@@ -156,7 +181,7 @@ class SettingsPage(QtWidgets.QScrollArea):
         choice(f, "theme", "Colours")
         choice(f, "live", "Live graphs")
         choice(f, "start", "When the app opens, show")
-        f.addRow(label("Station and Ignition connect to the radio at once.", "muted", True))
+        f.addRow(label("All except Home and Analysis connect to the radio at once.", "muted", True))
         f = box("Voice")
         self.chk_voice = QtWidgets.QCheckBox("Spoken countdown and announcements")
         self.chk_voice.setChecked(main.voice.enabled)
@@ -166,6 +191,9 @@ class SettingsPage(QtWidgets.QScrollArea):
         self.b_voice.clicked.connect(main.choose_voice)
         self.voice_lbl = QtWidgets.QLabel()
         f.addRow(self.voice_lbl, self.b_voice)
+        f = box("Offline maps")
+        self.maps = OfflineMaps()
+        f.addRow(self.maps)
         f = box("Files")
         self.cfg_lbl = label(main.cfg_path, "", True)
         self.cfg_lbl.setTextInteractionFlags(
@@ -200,7 +228,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.app.styleHints().colorSchemeChanged.connect(self.system_colours_changed)
         self.cfg_error = ""
         self.cfg = self.read_config()
-        self.kind = ""                       # connection open now: "", "radio" or "daq"
+        self.kind = ""                       # connection open now: "", "radio" or "daq" (T7 here)
+        self.daq_choice = ""                 # "station" or "local", as long as it is connected
         self.client = self.node = self.node_thread = None
         self.fire: FiringPage | None = None
         self.voice_dlg = None
@@ -240,6 +269,10 @@ class MainWindow(QtWidgets.QMainWindow):
         nl.addSpacing(8)
         self.link_lbl = label("", "", True)
         nl.addWidget(self.link_lbl)
+        self.b_change = QtWidgets.QPushButton("  Change DAQ")
+        self.b_change.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.b_change.clicked.connect(lambda: self.go("daq"))
+        nl.addWidget(self.b_change)
         self.b_disconnect = QtWidgets.QPushButton("  Disconnect")
         self.b_disconnect.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.b_disconnect.clicked.connect(lambda: (self.disconnect_stand(), self.update_nav()))
@@ -248,11 +281,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.stack = QtWidgets.QStackedWidget()
         lay.addWidget(self.stack, 1)
-        self.home = HomePage(self)
+        self.maps = maps()
+        self.home, self.daq_page = HomePage(self), DaqPage(self)
         self.analysis = AnalysisTab(self.cfg)
         self.settings_page = SettingsPage(self)
         self.weather_page = WeatherPage()
-        for w in (self.home, self.analysis, self.settings_page, self.weather_page):
+        for w in (self.home, self.daq_page, self.analysis, self.settings_page, self.weather_page):
             self.stack.addWidget(w)
         self.page = ""
         self.show_page("home")
@@ -309,10 +343,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _go(self, key: str, sim: bool) -> bool:
         if key in self.locked_pages():
             return False
+        if key == "daq":
+            if self.busy() or (self.daq_choice and self.page not in DAQ_PAGES):
+                key = self.here() if self.busy() else self.daq_choice
+            else:
+                self.show_page("daq")        # choose
+                return True
         if key not in FIRING_PAGES and not (key == "weather" and not self.kind):
-            self.show_page(key)            # Weather uses the connection that is open
+            self.show_page(key)              # Weather uses the connection that is open
             return True
-        kind = "daq" if key == "daq" else "radio"
+        kind = "daq" if key == "local" else "radio"
         if self.kind != kind or (sim and not self.node.simulate):
             if not self.disconnect_stand():
                 return False
@@ -327,19 +367,21 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.connect_failed(kind, err)
                 return False
         if key != "weather":
-            self.fire.set_record(key != "ignition")
+            self.fire.set_purpose("record" if key in DAQ_PAGES else key)
+        if key in DAQ_PAGES:
+            self.daq_choice = key
         self.show_page(key)
         return True
 
     def show_page(self, key: str) -> None:
         self.page = key
-        self.stack.setCurrentWidget({"home": self.home, "analysis": self.analysis,
+        self.stack.setCurrentWidget({"home": self.home, "daq": self.daq_page,
+                                     "analysis": self.analysis,
                                      "settings": self.settings_page,
                                      "weather": self.weather_page}.get(key, self.fire))
         self.stack.setFocus()                # not on the first button or card
-        self.setWindowTitle("Static Fire: " + (dict(PAGES)[key] if key != "daq" else
-                            "T7 on this computer, recording only"
-                            + (" (SIMULATOR)" if self.node and self.node.simulate else "")))
+        self.setWindowTitle("Static Fire: " + {**dict(PAGES), **DAQ_PAGES}[key] + (
+            " (SIMULATOR)" if key == "local" and self.node and self.node.simulate else ""))
 
     def show_run(self, path: str) -> None:
         self.analysis.load(path)
@@ -347,27 +389,38 @@ class MainWindow(QtWidgets.QMainWindow):
             self.show_page("analysis")
         self.update_nav()
 
+    def here(self) -> str:
+        """The page that controls the open connection."""
+        if self.kind == "daq":
+            return "local"
+        return "station" if self.fire.purpose == "record" else self.fire.purpose
+
     def locked_pages(self) -> set:
         """While a test runs, what must not be opened. While armed: everything but the
         page with the ABORT button."""
         if not self.busy():
             return set()
-        here = "daq" if self.kind == "daq" else "station" if self.fire.record else "ignition"
-        keep = {here} if self.stand_state() in ("ARMED", "COUNTDOWN", "FIRING") else \
-            {here, "analysis"}
-        return {k for k, _ in PAGES} - keep
+        keep = {self.here()}
+        if self.here() in DAQ_PAGES:
+            keep.add("daq")                  # its place in the menu
+        if self.stand_state() not in ("ARMED", "COUNTDOWN", "FIRING"):
+            keep.add("analysis")
+        return {*dict(PAGES), *DAQ_PAGES} - keep
 
     def update_nav(self) -> None:
+        self.maps.set_paused(self.busy())
         locked = self.locked_pages()
         for key, b in self.nav.items():
             b.setEnabled(key not in locked)
-            b.setChecked(key == self.page)
-        if self.page in locked and self.page not in FIRING_PAGES:
+            b.setChecked(key == ("daq" if self.page in DAQ_PAGES else self.page))
+        if locked and self.page not in FIRING_PAGES and (
+                self.page in locked or self.page == "daq"):
             # armed (perhaps from elsewhere) while looking at something else
-            self.show_page("daq" if self.kind == "daq" else
-                           "station" if self.fire.record else "ignition")
+            self.show_page(self.here())
             self.update_nav()
             return
+        self.b_change.setVisible(self.page in DAQ_PAGES)
+        self.b_change.setEnabled(not locked)
         self.b_disconnect.setVisible(bool(self.kind))
         self.b_disconnect.setEnabled(not locked)
         if not self.kind:
@@ -436,7 +489,7 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             QtWidgets.QMessageBox.critical(
                 self, "Radio", f"Cannot open the radio link:\n{err}\n\nWithout a radio you can "
-                "still record with DAQ (a T7 connected to this computer).")
+                "still record with Local DAQ (a T7 connected to this computer).")
 
     def disconnect_stand(self) -> bool:
         """Close the connection. False: the user wants to stay."""
@@ -466,7 +519,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.show_page("home")
         self.stack.removeWidget(self.fire)
         self.fire.deleteLater()
-        self.kind = ""
+        self.kind = self.daq_choice = ""
         self.client = self.node = self.node_thread = self.fire = None
         return True
 
@@ -501,7 +554,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def recolor(self) -> None:
         theme.apply(self.app, self.settings["theme"])
-        for card in self.home.cards:
+        for card in self.home.cards + self.daq_page.cards:
             card.recolor()
         self.show_config_info()
 
@@ -547,14 +600,14 @@ class MainWindow(QtWidgets.QMainWindow):
 def main(argv=None, default_config: str | None = None) -> None:
     ap = argparse.ArgumentParser(description="Static fire ground station")
     ap.add_argument("--config", default=default_config or "config.toml")
-    ap.add_argument("--open", choices=[k for k, _ in PAGES], help="page to open")
+    ap.add_argument("--open", choices=[*dict(PAGES), *DAQ_PAGES], help="page to open")
     ap.add_argument("--analyse", help="open a run file straight into the Analysis page")
-    ap.add_argument("--direct", action="store_true", help="same as --open daq: a T7 connected "
+    ap.add_argument("--direct", action="store_true", help="same as --open local: a T7 connected "
                     "to this computer, record only, no radio, no firing")
     ap.add_argument("--connection", choices=["ANY", "USB", "ETHERNET", "WIFI"],
-                    help="DAQ page: how the T7 is connected")
-    ap.add_argument("--device", help="DAQ page: T7 serial number or IP address")
-    ap.add_argument("--sim", action="store_true", help="DAQ page: simulate the T7")
+                    help="Local DAQ: how the T7 is connected")
+    ap.add_argument("--device", help="Local DAQ: T7 serial number or IP address")
+    ap.add_argument("--sim", action="store_true", help="Local DAQ: simulate the T7")
     a, _ = ap.parse_known_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -564,7 +617,7 @@ def main(argv=None, default_config: str | None = None) -> None:
     if a.analyse:
         w.show_run(a.analyse)
     else:
-        page = "daq" if a.direct else a.open or w.settings["start"]
+        page = "local" if a.direct else a.open or w.settings["start"]
         # once the window is up: connecting can take a moment, or show a message
         QtCore.QTimer.singleShot(0, lambda: w.go(page))
     sys.exit(app.exec())

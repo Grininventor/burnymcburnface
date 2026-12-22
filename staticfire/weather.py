@@ -347,6 +347,8 @@ class Weather:
                 "pressure_hpa": 1013.2, "wind_ms": max(0.0, 3 + 1.2 * math.sin(t / 5)
                                                        + 0.6 * math.sin(t / 1.7)),
                 "wind_deg": (240 + 12 * math.sin(t / 8)) % 360})
+            self.put("GPS", {"lat": 28.5721, "lon": -80.648, "alt_m": 3.0, "sats": 9,
+                             "utc": time.time()})
             time.sleep(0.5)
 
     # ---- values
@@ -365,6 +367,10 @@ class Weather:
                 self.wind.append((now, d["wind_ms"], d.get("wind_deg")))
             while self.wind and now - self.wind[0][0] > WINDOW_S:
                 self.wind.popleft()
+
+    def gps_problem(self) -> str:
+        with self.lock:
+            return self.errors.get("GPS", "")[:60]
 
     def _get(self, key: str, order: tuple, now: float, age: float = FRESH_S):
         for s in order:

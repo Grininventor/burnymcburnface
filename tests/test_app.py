@@ -105,18 +105,21 @@ def test_ignition_page_fires_and_records_nothing(env):
     w.nav["weather"].click()
     p = w.weather_page
     assert w.page == "weather" and p.isVisible() and w.fire is f and not f.record
-    assert spin(lambda: p.cards["wind"].unit.text() == "m/s" and len(p.c_speed.xData) > 3, 6)
-    assert p.last.isVisible() and files[0] in p.last.text()
+    assert spin(lambda: p.view.cards["wind"].unit.text() == "m/s" and len(p.view.c_speed.xData) > 3, 6)
+    assert p.view.last.isVisible() and files[0] in p.view.last.text()
     w.set_setting("units", "imperial")
     p.refresh()
-    assert p.cards["wind"].unit.text() == "mph" and p.cards["press"].unit.text() == "inHg"
+    assert p.view.cards["wind"].unit.text() == "mph" and p.view.cards["press"].unit.text() == "inHg"
     w.set_setting("units", "metric")
     f.cl.weather_rx -= 60                                          # old values are not shown
     f.wind.refresh(f.cl)
     assert f.wind.dir.text() == "No wind data" and not f.wind.note.isHidden()
     # the station page is the same connection
-    assert spin(w.nav["station"].isEnabled, 2)                       # unlocked again
-    w.nav["station"].click()
+    assert spin(w.nav["daq"].isEnabled, 2)                       # unlocked again
+    w.nav["daq"].click()                                             # nothing chosen yet
+    assert w.page == "daq" and not w.b_change.isVisible()
+    w.daq_page.cards[0].click()
+    assert w.page == "station" and w.nav["daq"].isChecked() and w.b_change.isVisible()
     assert spin(lambda: f.weather.isVisible() and "m/s from" in f.weather.wind.text(), 3)
     assert w.fire is f and f.tabs.isVisible() and f.value_cards[0].isVisible() and f.b_rec.isVisible()
     # a finished run stays on the graphs, but its bar is not for the ignition page
@@ -148,7 +151,7 @@ def test_escape_aborts_and_closing_while_armed_aborts(env):
 def test_daq_page_records_locally_and_switching_back(env):
     w, node, spin, boxes, tmp = env
     assert w.go("station") and spin(lambda: w.fire.cl.link_ok)
-    assert w.go("daq", sim=True)
+    assert w.go("local", sim=True)
     assert w.kind == "daq" and spin(lambda: w.fire.mode == "external")
     f = w.fire
     assert not f.b_fire.isVisible() and not f.b_abort.isVisible()
@@ -389,7 +392,7 @@ def test_weather_page_connects_by_itself_and_locks_while_armed(env):
     w, node, spin, boxes, tmp = env
     w.nav["weather"].click()
     p = w.weather_page
-    assert w.page == "weather" and w.kind == "radio" and spin(p.body.isVisible)
+    assert w.page == "weather" and w.kind == "radio" and spin(p.view.body.isVisible)
     assert spin(lambda: node.continuity_ok())
     assert w.client.arm({})["ok"]
     assert spin(lambda: w.page == "station") and not w.go("weather")      # ABORT is there
@@ -397,4 +400,59 @@ def test_weather_page_connects_by_itself_and_locks_while_armed(env):
     assert spin(lambda: not w.locked_pages()) and w.go("weather")
     assert w.disconnect_stand() and w.page == "home"
     w.show_page("weather")
-    assert not p.body.isVisible() and p.note.text() == "Not connected to the stand."
+    assert not p.view.body.isVisible() and p.view.note.text() == "Not connected to the stand."
+
+
+def test_launch_page_and_choosing_the_daq(env):
+    w, node, spin, boxes, tmp = env
+    w.home.cards[2].click()
+    f = w.fire
+    assert w.page == "launch" and f.purpose == "launch" and not f.record
+    assert spin(lambda: f.clock.text() == "SAFE" and f.pad.gps.pos.text().startswith("28.57"))
+    assert f.pad.compass.isVisible() and f.b_arm.isVisible() and not f.tabs.isVisible()
+    assert "9 satellites" in f.pad.gps.info.text()
+    assert f.map.isVisible() and f.map.stand == (28.5721, -80.648) and not w.maps.paused
+    f.pad.gps.b_copy.click()
+    assert QtWidgets.QApplication.clipboard().text() == "28.572100, -80.648000"
+    assert spin(lambda: f.b_arm.isEnabled() and node.continuity_ok())
+    f.b_arm.click()
+    assert spin(lambda: f.clock.text() == "ARMED" and f.cl.arm_key is not None)
+    assert spin(lambda: w.maps.paused, 2)                                        # no downloads now
+    assert not node.rec.active and [k for k, b in w.nav.items() if b.isEnabled()] == ["launch"]
+    assert not w.go("ignition") and not w.go("daq") and w.page == "launch"
+    f.shift = True
+    f.update_fire_button()
+    f.b_fire.click()
+    assert spin(lambda: f.clock.text() == "3", 6)
+    assert spin(lambda: f.clock.text().startswith("T+ 0:0"), 8)
+    assert spin(lambda: f.pad.last.isVisible(), 4) and spin(w.nav["daq"].isEnabled)
+    # the DAQ page asks once, and again when DAQ is clicked there or with Change DAQ
+    w.nav["daq"].click()
+    assert w.page == "daq"
+    w.daq_page.cards[0].click()
+    assert w.page == "station" and w.fire is f and f.record
+    w.go("weather")
+    w.nav["daq"].click()
+    assert w.page == "station"
+    w.b_change.click()
+    assert w.page == "daq"
+    # armed from somewhere else while choosing: back to the page with ABORT
+    node.continuity_ok = lambda: True
+    assert w.client.arm({})["ok"]
+    assert spin(lambda: w.page == "station")
+    w.nav["daq"].click()
+    assert w.page == "station"
+    w.client.abort()
+
+
+def test_gps_panel_says_what_is_wrong(env):
+    from staticfire.weather_page import GpsPanel
+    g = GpsPanel()
+    at = {"lat": 1.0, "lon": -2.0, "alt_m": 100.0}
+    for w, pos, info in (({}, "–", "No recent data"), ({"temp_c": 1}, "–", "No GPS on"),
+                         ({"gps": "no position yet"}, "–", "GPS: no position yet"),
+                         ({**at, "pos": "config"}, "1.000000, -2.000000", "fixed position"),
+                         ({**at, "pos": "GPS", "gps": "no data"}, "1.000000, -2.000000", "last known"),
+                         ({**at, "pos": "GPS", "sats": 7}, "1.000000, -2.000000", "7 satellites")):
+        g.show_position(w)
+        assert g.pos.text() == pos and info in g.info.text(), w

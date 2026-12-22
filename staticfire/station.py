@@ -28,7 +28,8 @@ from .testinfo import TestInfoForm, spin
 from . import prefs, theme, units
 from .voice import CountdownCaller
 from .weather import air_text, wind_text
-from .weather_page import WindStrip
+from .sitemap import SiteMap
+from .weather_page import WeatherView, WindStrip, current
 
 STATE_COLORS = {
     "SAFE": "#1e8449", "ARMED": "#d68910", "COUNTDOWN": "#ba4a00",
@@ -72,11 +73,12 @@ def style_button(b: QtWidgets.QPushButton, color: str, disabled_color: str = "",
 # =================================================================== firing and live data
 
 class FiringPage(QtWidgets.QWidget):
-    """Status, firing panel and live graphs. With record off (set_record) it is the
-    ignition-only page: same firing panel, no test data, nothing saved."""
+    """Status, firing panel and live graphs. set_purpose() turns it into
+    the Ignition or the Launch page: same firing panel, no test data is recorded."""
 
     def __init__(self, cfg: dict, client: StationClient, bridge: Bridge, main):
         super().__init__()
+        self.purpose = "record"            # or "ignition", "launch"
         self.record = True
         self.fired_at: float | None = None
         self.t0: float | None = None           # ignition, on this computer's clock
@@ -264,6 +266,7 @@ class FiringPage(QtWidgets.QWidget):
         self.tabs.tabBar().setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.right.addWidget(self.tabs)
         self.right.addWidget(self._ignition_panel())
+        self.right.addWidget(self._launch_panel())
         self.b_reset = QtWidgets.QPushButton("↺ Reset graphs")
         self.b_reset.setToolTip("Clear the live graphs and peaks and restart their time at 0.\n"
                                 "Recordings are not affected")
@@ -429,14 +432,43 @@ class FiringPage(QtWidgets.QWidget):
         lay.addWidget(self.big_note)
         return w
 
-    def set_record(self, on: bool) -> None:
-        """False: ignition only."""
-        if on == self.record:
+    def _launch_panel(self) -> QtWidgets.QWidget:
+        """Launch control: the clock above the weather and location of the pad."""
+        w = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        top = QtWidgets.QFrame()
+        top.setObjectName("card")
+        tl = QtWidgets.QVBoxLayout(top)
+        tl.setContentsMargins(16, 8, 16, 12)
+        self.clock, self.clock_sub = QtWidgets.QLabel(), QtWidgets.QLabel()
+        tl.addStretch(1)
+        for x in (self.clock, self.clock_sub):
+            x.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            x.setWordWrap(True)
+            tl.addWidget(x)
+        tl.addStretch(1)
+        top.setMinimumHeight(190)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(top, 3)
+        self.map = SiteMap()
+        row.addWidget(self.map, 2)
+        lay.addLayout(row, 1)
+        self.pad = WeatherView(graphs=False)
+        lay.addWidget(self.pad)
+        return w
+
+    def set_purpose(self, purpose: str) -> None:
+        """"record", or without recording: "ignition" or "launch"."""
+        if purpose == self.purpose:
             return
-        self.record = on
+        self.purpose = purpose
+        self.record = on = purpose == "record"
         self.b_instant.setVisible(not on)
         self.cd_buttons[self.cfg["safety"]["countdown_s"]].setChecked(True)   # never instant
-        self.right.setCurrentIndex(0 if on else 1)
+        self.right.setCurrentIndex(("record", "ignition", "launch").index(purpose))
         self.b_tare.setVisible(on)
         self.freeze_bar.setVisible(on and self.frozen_at is not None)
         self.apply_mode(self.mode or "internal", say=False)
@@ -1012,7 +1044,11 @@ class FiringPage(QtWidgets.QWidget):
             self.weather.refresh(self.cl)
         else:                              # it is in large type beside it
             self.weather.hide()
-            self.wind.refresh(self.cl)
+            if self.purpose == "launch":
+                self.pad.refresh(self.cl)
+                self.map.show_position(current(self.cl))
+            else:
+                self.wind.refresh(self.cl)
         if not self.record:
             self.update_ignition_panel(state, st, col)
 
@@ -1078,16 +1114,25 @@ class FiringPage(QtWidgets.QWidget):
             size, big, sub = 110, "IGNITION", "Esc = cut the igniter"
         elif state == "NO LINK":
             sub = "Waiting for the stand. If it was armed, it disarms by itself."
+        if self.purpose == "launch" and state == "SAFE" and big == "FIRED":
+            big = f"T+ {ago // 60}:{ago % 60:02d}"
+            sub = ("The igniter is off. If it did not lift off, wait before you approach, and "
+                   "remove the arm key first.")
         set_text(self.big_note, "Ignition only: no test data is recorded." + (
             " The weather is saved when it fires." if self.cl.weather else ""))
-        set_text(self.big, big)
-        set_text(self.big_sub, sub)
         if state == "SAFE":
-            col = theme.c("ok" if big == "SAFE" else "warn" if big == "FIRED" else "bad")
+            col = theme.c("bad" if big == "CANNOT FIRE" else "ok" if ago is None else "warn")
         elif state == "NO LINK":
             col = theme.c("muted")
-        set_style(self.big, f"font-size:{size}px;font-weight:bold;color:{col}")
-        set_style(self.big_sub, "font-size:20px")
+        launch = self.purpose == "launch"
+        a, b = (self.clock, self.clock_sub) if launch else (self.big, self.big_sub)
+        set_text(a, big)
+        set_text(b, sub)
+        if launch:                           # a long word this large would widen the window
+            size = 120 if big.isdigit() else 64
+        set_style(a, f"font-size:{size}px;font-weight:bold;"
+                     f"color:{col}")
+        set_style(b, f"font-size:{16 if launch else 20}px")
 
 
 # =================================================================== Analysis tab

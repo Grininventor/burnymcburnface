@@ -36,12 +36,12 @@ and Cf for each run.
 
 | Page | What it does |
 |---|---|
-| **Station** | records at the stand and fires the motor, over the radio |
-| **Ignition** | arms and fires over the radio, **no test data is recorded** |
-| **DAQ** | records from a T7 connected to this computer; no radio, no firing |
-| **Weather** | wind and air at the stand, live, with the last hour of wind |
+| **DAQ** | records a test. Choose **Remote DAQ** (the stand records and fires, over the radio) or **Local DAQ** (a T7 connected to this computer; no radio, no firing) |
+| **Ignition** | fires motors, launches, fireworks and more over the radio, **no test data is recorded** |
+| **Launch** | launch control: ignition, wind, weather, GPS position and map on one page, no test data is recorded |
+| **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
 | **Analysis** | results, graphs and reports of recorded tests |
-| **Settings** | metric / imperial, light / dark, live graph colour, voice, start page |
+| **Settings** | metric / imperial, light / dark, live graph colour, voice, start page, offline maps |
 
 There is one connection at a time, opened when you choose a page. The menu locks while the
 stand is armed, so the page with ABORT can't be left.
@@ -349,7 +349,7 @@ Connected to the **stand computer**. Every time it fires, also in ignition only,
 and location at that moment are saved on both computers as `run_…_fire.csv` (opens in
 Excel): time, temperature, humidity, air pressure, wind speed and direction, the average and
 strongest wind of the last minute, latitude, longitude and altitude. The **Weather** page
-shows it live, and the wind is on the **Ignition** page too. In a recorded test it is also stored in the run file, and the analysis uses the
+shows it live, and the wind is on the **Ignition** and **Launch** pages too. In a recorded test it is also stored in the run file, and the analysis uses the
 measured air pressure.
 
 | Sensor | Connection | Config (`[weather]`) |
@@ -413,6 +413,19 @@ and [Weather Station One](https://www.printables.com/model/61764-weather-station
 A stuck or disconnected cup wheel looks the same as no wind. Give it a spin before each session.
 
 - The simulator makes up some weather (`simulate = false` turns it off).
+
+### Map of the site
+The **Launch** and **Weather** pages show the stand's position on a small map. Drag it to move,
+use the wheel to zoom.
+
+- **Before you go**, save the site's map in *Settings → Offline maps*: paste the coordinates (or
+  drag the map), choose 5, 10 or 15 km around it, press **Save this area**. It then works
+  without internet. As an example, 5 km around the centre of Bern is 8 MB. A download can be
+  50 MB at most (the limit of OpenFreeMap, which provides the map).
+- **Satellite** shows aerial photos while there is internet, and the map where there are none.
+  Included: USA (USGS), France (IGN) and Switzerland (swisstopo). For other places you can enter
+  the address of another photo service. The photos are not live and can be some years old.
+- The map services receive the area you look at. While the stand is armed nothing is loaded.
 
 ### Radio link
 The software talks to any radio that looks like a serial port or a network link.
@@ -807,7 +820,8 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | Path | Purpose |
 |---|---|
 | `staticfire/stand.py` | stand node: DAQ loop, safety state machine, telemetry, file server |
-| `staticfire/weather_page.py` | the Weather page and the wind compass |
+| `staticfire/weather_page.py` | the Weather page, wind compass and GPS panel |
+| `staticfire/sitemap.py` | the map of the site, and saving it for use without internet |
 | `weather_station/main.py` | MicroPython program for the 3D-printed weather station |
 | `staticfire/weather.py` | weather sensors and GPS at the stand, the file saved when it fires, and a program to check them |
 | `staticfire/buzzer.py` | warning buzzer at the stand, and its test |
