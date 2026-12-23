@@ -234,6 +234,10 @@ def test_t7_config_validation(tmp_path):
     cfg["igniter"]["fire_line"] = "Dev1/port0/line0"
     with pytest.raises(ValueError, match="FIO0"):
         validate(cfg)
+    cfg = t7_cfg(tmp_path)
+    cfg["daq"]["backend"] = "ni6008"            # an old config
+    with pytest.raises(ValueError, match="daq.backend"):
+        validate(cfg)
 
 
 def test_t7_full_fire_through_stand(fake_ljm, tmp_path):
@@ -326,87 +330,6 @@ class _NullTransport:
     def close(self): pass
 
 
-# =================================================================== fake nidaqmx
-
-class _Chans(list):
-    def add_ai_voltage_chan(self, phys, terminal_config, min_val, max_val):
-        self.append(("ai", phys, terminal_config, min_val, max_val))
-
-    def add_do_chan(self, line):
-        self.append(("do", line))
-
-
-class FakeTask:
-    all: list = []
-
-    def __init__(self):
-        self.ai_channels = _Chans()
-        self.do_channels = self.ai_channels
-        self.timing = types.SimpleNamespace(cfg_samp_clk_timing=self._timing)
-        self.in_stream = self
-        self.writes = []
-        self.started = False
-        FakeTask.all.append(self)
-
-    def _timing(self, rate, sample_mode, samps_per_chan):
-        self.rate = rate
-
-    def start(self):
-        self.started = True
-
-    def stop(self):
-        self.started = False
-
-    def close(self):
-        pass
-
-    def write(self, v):
-        self.writes.append(v)
-
-
-class FakeReader:
-    def __init__(self, stream):
-        self.task = stream
-
-    def read_many_sample(self, buf, number_of_samples_per_channel, timeout):
-        time.sleep(number_of_samples_per_channel / self.task.rate)
-        buf[:] = np.arange(buf.shape[0])[:, None]
-
-
-@pytest.fixture
-def fake_nidaqmx(monkeypatch):
-    FakeTask.all = []
-    nd = types.ModuleType("nidaqmx")
-    nd.Task = FakeTask
-    consts = types.ModuleType("nidaqmx.constants")
-    consts.AcquisitionType = types.SimpleNamespace(CONTINUOUS="cont")
-    consts.TerminalConfiguration = types.SimpleNamespace(DIFF="diff", RSE="rse", NRSE="nrse")
-    readers = types.ModuleType("nidaqmx.stream_readers")
-    readers.AnalogMultiChannelReader = FakeReader
-    for name, mod in (("nidaqmx", nd), ("nidaqmx.constants", consts),
-                      ("nidaqmx.stream_readers", readers)):
-        monkeypatch.setitem(sys.modules, name, mod)
-    return FakeTask
-
-
-def test_ni6008_backend(fake_nidaqmx, tmp_path):
-    cfg = load_config(ROOT / "config.example.toml")
-    daq, ig = make_hardware(cfg, simulate=False)
-    do_task, ai_task = FakeTask.all
-    assert do_task.ai_channels == [("do", "Dev1/port0/line0")]
-    assert do_task.writes == [True]                 # active-low: OFF = HIGH, set first
-    assert [c[1] for c in ai_task.ai_channels] == ["Dev1/ai0", "Dev1/ai1", "Dev1/ai2"]
-    assert ai_task.ai_channels[0][2:] == ("diff", -10.0, 10.0)
-    daq.start()
-    t0, v = daq.read_block()
-    assert v.shape == (daq.block, 3) and np.allclose(v[:, 2], 2)
-    ig.set(True)
-    ig.set(False)
-    assert do_task.writes == [True, False, True]
-    ig.close()
-    daq.stop()
-
-
 def test_t7_external_mode_never_touches_dio(fake_ljm, tmp_path):
     cfg = t7_cfg(tmp_path)
     cfg["igniter"]["mode"] = "external"
@@ -420,10 +343,3 @@ def test_t7_external_mode_never_touches_dio(fake_ljm, tmp_path):
     ig.set(False)
     ig.close()
     assert not fake_ljm.open
-
-
-def test_ni6008_external_mode_has_no_do_task(fake_nidaqmx, tmp_path):
-    cfg = load_config(ROOT / "config.example.toml")
-    cfg["igniter"]["mode"] = "external"
-    daq, ig = make_hardware(cfg, simulate=False)
-    assert len(FakeTask.all) == 1 and FakeTask.all[0].ai_channels[0][0] == "ai"

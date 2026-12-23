@@ -37,7 +37,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setattr(B, k, answer(k, B.StandardButton.Ok))
     monkeypatch.setattr(B, "question", answer("question", B.StandardButton.Yes))
     monkeypatch.setattr("staticfire.direct.keep_awake", lambda: None)
-    text = (ROOT / "config.example.toml").read_text(encoding="utf-8")
+    text = (ROOT / "config.t7.example.toml").read_text(encoding="utf-8")
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(text, encoding="utf-8")
     cfg = load_config(cfg_file)
@@ -46,10 +46,10 @@ def env(tmp_path, monkeypatch):
 
     def with_port(path):
         c = real(path)
-        c["radio"].update(type="udp", port=port, stand_host="127.0.0.1")
+        c["radio"].update(type="udp", port=port, stand_host="127.0.0.1", max_bytes_per_s=0)
         return c
     monkeypatch.setattr(gui, "load_config", with_port)
-    cfg["radio"].update(type="udp", port=port)
+    cfg["radio"].update(type="udp", port=port, max_bytes_per_s=0)
     cfg["screen"]["enabled"] = False
     node = StandNode(cfg, simulate=True)
     th = threading.Thread(target=node.run, daemon=True)

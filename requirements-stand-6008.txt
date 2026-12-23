@@ -1,3 +1,0 @@
-numpy>=1.24
-pyserial>=3.5
-nidaqmx>=0.9      # also needs the NI-DAQmx driver from ni.com (Windows / Linux x86)

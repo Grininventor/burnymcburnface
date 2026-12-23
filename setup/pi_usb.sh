@@ -46,7 +46,7 @@ run=--sim; [ "$what" = --t7 ] && run=--stand
 rsync -a --exclude .venv --exclude .git --exclude build --exclude dist --exclude screenshots \
   --exclude 'runs_*' --exclude '/config*.toml' --exclude __pycache__ --exclude .pytest_cache \
   --exclude .DS_Store ./ "$user@$host:DAQ/"
-rsync -a config.example.toml config.t7.example.toml "$user@$host:DAQ/"
+rsync -a config.t7.example.toml "$user@$host:DAQ/"
 rsync -ab --suffix=.old config.usb.toml "$user@$host:DAQ/config.toml"
 # asks for the Pi's password if its sudo needs one
 ssh -t "$user@$host" "${clock/NOW/$(date +%s)} && CLOCK_IS_RIGHT=1 bash DAQ/setup/pi_setup.sh --screen $run"

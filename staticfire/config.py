@@ -12,13 +12,13 @@ MAX_POST_BURN_S = 300
 
 DEFAULTS: dict = {
     "daq": {
-        "backend": "ni6008",      # "ni6008" or "labjack_t7"
-        "device": "",             # NI: "Dev1"; T7: serial number, IP or "ANY"
-        "connection": "ANY",      # T7 only: "USB", "ETHERNET", "WIFI" or "ANY"
+        "backend": "labjack_t7",
+        "device": "ANY",          # serial number, IP address or "ANY"
+        "connection": "ANY",      # "USB", "ETHERNET", "WIFI" or "ANY"
         "rate_hz": 1000,          # per channel
         "block_s": 0.05,          # read chunk size
-        "resolution_index": 0,    # T7 only: 0 = default for stream
-        "settling_us": 0,         # T7 only: 0 = automatic
+        "resolution_index": 0,    # 0 = default for stream
+        "settling_us": 0,         # 0 = automatic
     },
     "channels": [],
     "sensors": {},                # named calibrations, selectable per test
@@ -28,8 +28,8 @@ DEFAULTS: dict = {
         "ignition_sense_channel": "",   # external mode: AI channel that sees the firing voltage
         "ignition_sense_v": 2.0,  # ... ignition when that channel exceeds this (volts)
         "detect_thrust_n": 10.0,  # external mode: also trigger on a thrust rise (0 = off)
-        "fire_line": "Dev1/port0/line0",
-        "active_low": True,       # see README: 6008 DIO lines power up pulled HIGH
+        "fire_line": "FIO0",
+        "active_low": True,       # relay switches ON when the line is LOW, see README
         "pulse_s": 1.0,
         "continuity_channel": "",  # name of an AI channel, "" = no continuity check
         "continuity_min_v": 0.5,
@@ -43,7 +43,7 @@ DEFAULTS: dict = {
         "require_continuity": True,
         "hold_timeout_s": 0.5,         # SHIFT counts as let go this long after its last signal
     },
-    "arming": {                   # T7 only, optional, see arming.py. "" = not fitted
+    "arming": {                   # optional, see arming.py. "" = not fitted
         "shift_line": "",         # relay that follows the SHIFT key, in series with fire_line
         "servo_line": "",         # servo that flips the arming switch: FIO0, 2, 3, 4 or 5
         "servo_on_us": 1900,      # servo positions, as pulse length
@@ -120,9 +120,7 @@ DEFAULTS: dict = {
     },
 }
 
-USB6008_MAX_AGGREGATE = 10_000
 T7_MAX_AGGREGATE = 100_000
-NI6008_DIFF_RANGES = (1.0, 1.25, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0)
 T7_RANGES = (10.0, 1.0, 0.1, 0.01)
 
 
@@ -221,21 +219,7 @@ def validate(cfg: dict) -> None:
     d = cfg["daq"]
     backend = d["backend"]
     agg = d["rate_hz"] * len(chans)
-    if backend == "ni6008":
-        d["device"] = d["device"] or "Dev1"
-        if agg > USB6008_MAX_AGGREGATE:
-            raise ValueError(
-                f"{len(chans)} channels x {d['rate_hz']} Hz = {agg} S/s exceeds "
-                f"the USB-6008 limit of {USB6008_MAX_AGGREGATE} S/s")
-        for c in chans:
-            if not c["physical"].lower().startswith("ai"):
-                raise ValueError(f"{c['name']}: 6008 channels are ai0..ai7")
-            r = float(c["range_v"])
-            ok = NI6008_DIFF_RANGES if c["terminal"].lower() == "diff" else (10.0,)
-            if r not in ok:
-                raise ValueError(f"{c['name']}: 6008 {c['terminal']} range must be one of "
-                                 f"{ok} V, got {r}")
-    elif backend == "labjack_t7":
+    if backend == "labjack_t7":
         d["device"] = d["device"] or "ANY"
         if agg > T7_MAX_AGGREGATE:
             raise ValueError(f"{agg} S/s exceeds the T7 stream limit of {T7_MAX_AGGREGATE}")
@@ -255,7 +239,7 @@ def validate(cfg: dict) -> None:
                 not cfg["igniter"]["fire_line"].upper()[:3] in ("FIO", "EIO", "CIO", "MIO"):
             raise ValueError("for the T7, igniter.fire_line must be like \"FIO0\"")
     else:
-        raise ValueError(f"daq.backend must be 'ni6008' or 'labjack_t7', got {backend!r}")
+        raise ValueError(f"daq.backend must be 'labjack_t7', got {backend!r}")
     ig = cfg["igniter"]
     if ig["mode"] not in ("internal", "external"):
         raise ValueError("igniter.mode must be 'internal' or 'external'")
@@ -275,9 +259,7 @@ def validate(cfg: dict) -> None:
     if bz["line"]:
         if backend == "labjack_t7" and bz["line"].upper()[:3] not in ("FIO", "EIO", "CIO", "MIO"):
             raise ValueError('for the T7, buzzer.line must be like "FIO1"')
-        if backend == "ni6008" and not re.fullmatch(r"/?\w+/port\d+/line\d+", bz["line"], re.I):
-            raise ValueError('for the 6008, buzzer.line must be one line, like "Dev1/port0/line1"')
-        if bz["line"].strip("/").upper() == ig["fire_line"].strip().strip("/").upper():
+        if bz["line"].upper() == ig["fire_line"].strip().upper():
             raise ValueError("buzzer.line and igniter.fire_line are the same output: "
                              "the buzzer would fire the igniter")
     _check_arming(cfg)
@@ -300,8 +282,6 @@ def _check_arming(cfg: dict) -> None:
         a[k] = a[k].strip().upper()
     if not any(a[k] for k in keys) or cfg["igniter"]["mode"] != "internal":
         return
-    if cfg["daq"]["backend"] != "labjack_t7":
-        raise ValueError("[arming] needs a LabJack T7")
     used = {cfg["igniter"]["fire_line"].strip().upper(): "igniter.fire_line"}
     if cfg["buzzer"]["line"]:
         used[cfg["buzzer"]["line"].upper()] = "buzzer.line"
@@ -325,12 +305,7 @@ def _check_arming(cfg: dict) -> None:
 
 
 def load_t7_config(path: str | None = None) -> dict:
-    """The given config, else ./config.toml if it is for a T7, else the T7 example."""
+    """The given config, else ./config.toml, else the example."""
     if path is None and Path("config.toml").exists():
-        cfg = load_config("config.toml")
-        if cfg["daq"]["backend"] == "labjack_t7":
-            return cfg
-    cfg = load_config(path or ROOT / "config.t7.example.toml")
-    if cfg["daq"]["backend"] != "labjack_t7":
-        raise ValueError(f"{path} is not for a T7 (daq.backend = {cfg['daq']['backend']!r})")
-    return cfg
+        path = "config.toml"
+    return load_config(path or ROOT / "config.t7.example.toml")

@@ -59,20 +59,26 @@ def test_records_until_stop_despite_a_false_trigger(tmp_path):
         th.join(5)
 
 
-def test_config_choice(tmp_path, monkeypatch):
-    t7, ni = str(ROOT / "config.t7.example.toml"), str(ROOT / "config.example.toml")
-    assert direct.direct_config_path(t7) == t7
-    assert direct.direct_config_path(ni) is None            # falls back to the T7 example
-    from staticfire import appsupport
-    monkeypatch.setattr(appsupport, "APP_DIR", tmp_path)
-    monkeypatch.setattr(direct.sys, "frozen", True, raising=False)
-    p = Path(direct.direct_config_path(ni))
-    assert p == tmp_path / "config.t7.toml"
-    p.write_text(p.read_text(encoding="utf-8") + "\n# mine\n", encoding="utf-8")
-    direct.direct_config_path(ni)
-    assert p.read_text(encoding="utf-8").endswith("# mine\n")      # never overwritten
+def test_config_choice(tmp_path):
+    p = tmp_path / "config.toml"
+    assert direct.direct_config_path(str(p)) is None         # falls back to the example
+    p.write_text((ROOT / "config.t7.example.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    assert direct.direct_config_path(str(p)) == str(p)
     cfg = direct.direct_config(str(p), "ETHERNET", "192.168.1.50")
     assert cfg["daq"]["device"] == "192.168.1.50" and cfg["igniter"]["mode"] == "external"
+
+
+def test_first_config_of_the_mac_apps(tmp_path, monkeypatch):
+    """The station and the simulated stand find each other; an edited file is kept."""
+    from staticfire import appsupport
+    from staticfire.config import load_config
+    monkeypatch.setattr(appsupport, "APP_DIR", tmp_path / "StaticFire")
+    p = appsupport.app_config_path()
+    r = load_config(p)["radio"]
+    assert (r["type"], r["stand_host"]) == ("udp", "127.0.0.1")
+    assert not r["max_bytes_per_s"] and r["chunk_size"] == 1200     # no radio to protect
+    p.write_text(p.read_text(encoding="utf-8") + "\n# mine\n", encoding="utf-8")
+    assert appsupport.app_config_path().read_text(encoding="utf-8").endswith("# mine\n")
 
 
 # ------------------------------------------------------ automatic tare and trimming

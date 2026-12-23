@@ -1,5 +1,5 @@
 """Stand node: runs on the computer next to the test stand, wired to the
-NI USB-6008 and the fire relay. Talks to the ground station over the radio.
+LabJack T7 and the fire relay. Talks to the ground station over the radio.
 
     python -m staticfire.stand --config config.toml            # real hardware
     python -m staticfire.stand --config config.toml --sim      # simulator

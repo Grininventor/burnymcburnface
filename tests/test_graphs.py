@@ -16,12 +16,12 @@ def tab(tmp_path, monkeypatch):
     monkeypatch.setattr(prefs, "user_dir", lambda kind: tmp_path / kind)
     monkeypatch.setattr(speech, "render", lambda *a, **k: {})
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    cfg = load_config("config.example.toml")
+    cfg = load_config("config.t7.example.toml")
     cfg["radio"].update(type="udp", port=5971, stand_host="127.0.0.1")
     cfg["station"].update(data_dir=str(tmp_path))
     client = StationClient(cfg)
     client.start = lambda: None
-    w = gui.MainWindow("config.example.toml")
+    w = gui.MainWindow("config.t7.example.toml")
     w._connected("radio", cfg, client)
     w.fire.tabs.setCurrentWidget(w.fire.graph_all)
     yield w.fire
@@ -79,7 +79,7 @@ def test_every_tab_shows_its_own_measurement(tab):
     names = [tab.tabs.tabText(i) for i in range(tab.tabs.count())]
     assert names == ["Dashboard", "Thrust", "Pressure", "All graphs", "Test setup and runs"]
     feed(tab, 10, 14)
-    for i, chans in ((0, [0, 1]), (1, [0]), (2, [1]), (3, [0, 1])):
+    for i, chans in ((0, [0, 1, 3]), (1, [0]), (2, [1, 3]), (3, [0, 1, 3])):
         tab.tabs.setCurrentIndex(i)                     # draws at once, without new data
         g = tab.tab_graph[tab.tabs.currentWidget()]
         assert sorted(g.curves) == chans

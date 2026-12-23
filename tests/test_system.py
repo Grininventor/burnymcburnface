@@ -86,7 +86,7 @@ def free_port():
 
 
 def base_cfg(tmp_path):
-    cfg = load_config(ROOT / "config.example.toml")
+    cfg = load_config(ROOT / "config.t7.example.toml")
     cfg["daq"]["rate_hz"] = 1000
     cfg["safety"]["countdown_s"] = 1
     cfg["recording"]["post_fire_s"] = 3.5
@@ -132,8 +132,8 @@ def ext_system(tmp_path, request):
     cfg["safety"]["countdown_s"] = 1.5
     sense = getattr(request, "param", True)
     if sense:
-        cfg["channels"].append({"name": "ign_sense", "unit": "V", "physical": "ai3",
-                                "terminal": "diff", "range_v": 10.0, "scale": 1.0,
+        cfg["channels"].append({"name": "ign_sense", "unit": "V", "physical": "AIN4",
+                                "terminal": "rse", "range_v": 10.0, "scale": 1.0,
                                 "offset_v": 0.0, "plot": False})
         cfg["igniter"]["ignition_sense_channel"] = "ign_sense"
     from staticfire.config import validate
@@ -291,7 +291,8 @@ def test_switch_load_cell(system):
     cfg, node, cl = system
     events = []
     cl.on_event.append(events.append)
-    assert cl.status["sensors"] == {"thrust": "LC-5kN", "pressure": "P-250bar"}
+    assert cl.status["sensors"] == {"thrust": "LC-5kN", "pressure": "P-250bar",
+                                    "pressure2": "P-250bar"}
     with pytest.raises(CommandError, match="not an option"):
         cl.command("set_sensors", sensors={"thrust": "P-400bar"})
     cl.command("set_sensors", sensors={"thrust": "LC-50kN", "pressure": "P-400bar"})

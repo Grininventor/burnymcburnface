@@ -40,24 +40,19 @@ def test_patterns():
 
 
 def test_config_checks():
-    def check(example, **bz):
-        cfg = load_config(ROOT / example)
+    def check(**bz):
+        cfg = load_config(ROOT / "config.t7.example.toml")
         assert cfg["buzzer"]["line"] == ""            # off unless asked for
         cfg["buzzer"].update(bz)
         validate(cfg)
-    check("config.t7.example.toml", line="FIO1")
-    check("config.example.toml", line="Dev1/port0/line1")
+    check(line="FIO1")
     for line in ("FIO0", " fio0 "):
         with pytest.raises(ValueError, match="same output"):
-            check("config.t7.example.toml", line=line)
-    for line in ("Dev1/port0/line0", "/dev1/PORT0/line0"):
-        with pytest.raises(ValueError, match="same output"):
-            check("config.example.toml", line=line)
-    for line in ("Dev1/port0", "Dev1/port0/line0:3", "Dev1/port0/line1,Dev1/port0/line0"):
-        with pytest.raises(ValueError, match="one line"):     # would include the fire line
-            check("config.example.toml", line=line)
+            check(line=line)
+    with pytest.raises(ValueError, match="must be like"):
+        check(line="Dev1/port0/line1")
     with pytest.raises(ValueError, match="sounds"):
-        check("config.t7.example.toml", line="FIO1", sounds="loud")
+        check(line="FIO1", sounds="loud")
 
 
 def run_firing(cfg, fake, before=lambda node: None):

@@ -32,7 +32,6 @@ build() {   # name  bundle-id  entry-script  [extra args]
   "$PY" -m PyInstaller --noconfirm --clean --windowed --log-level WARN \
     --name "$name" --osx-bundle-identifier "$bid" \
     --icon "$ROOT/build/icon.icns" --add-data "$ROOT/staticfire/icon.svg:staticfire" \
-    --add-data "$ROOT/config.example.toml:examples" \
     --add-data "$ROOT/config.t7.example.toml:examples" \
     --exclude-module tkinter --exclude-module PyQt5 --exclude-module PySide6 \
     --distpath "$DIST" --workpath "$ROOT/build/pyinstaller" \

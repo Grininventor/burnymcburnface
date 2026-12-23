@@ -259,8 +259,8 @@ def test_on_the_t7(fake_ljm, tmp_path):                      # noqa: F811
 
 
 def test_config(tmp_path):
-    def bad(match, base="config.t7.example.toml", **a):
-        cfg = load_config(ROOT / base)
+    def bad(match, **a):
+        cfg = load_config(ROOT / "config.t7.example.toml")
         cfg["arming"].update(a)
         with pytest.raises(ValueError, match=match):
             validate(cfg)
@@ -269,7 +269,6 @@ def test_config(tmp_path):
     bad("servo", servo_line="FIO1")
     bad("different", servo_line="FIO2", servo_on_us=1500)
     bad("like", shift_line="AIN3")
-    bad("T7", base="config.example.toml", shift_line="FIO3")
     cfg = load_config(ROOT / "config.t7.example.toml")       # another system fires
     cfg["arming"].update(servo_line="FIO2")
     cfg["igniter"]["mode"] = "external"
@@ -281,7 +280,7 @@ def test_config(tmp_path):
 
 
 def test_over_the_link(tmp_path):
-    cfg = load_config(ROOT / "config.example.toml")          # no arming hardware at all
+    cfg = load_config(ROOT / "config.t7.example.toml")          # no arming hardware at all
     cfg["radio"].update(type="udp", port=free_port(), stand_host="127.0.0.1")
     cfg["recording"]["data_dir"] = str(tmp_path / "a")
     cfg["station"]["data_dir"] = str(tmp_path / "b")

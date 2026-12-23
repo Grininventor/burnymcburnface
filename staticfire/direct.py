@@ -22,7 +22,7 @@ import sys
 import threading
 from pathlib import Path
 
-from .config import load_config, load_t7_config, validate
+from .config import load_t7_config, validate
 from .station_client import StationClient
 
 log = logging.getLogger("direct")
@@ -31,18 +31,8 @@ MAX_WAIT_S = 1800
 
 
 def direct_config_path(path: str | None) -> str | None:
-    """The given config if it is for a T7. Otherwise a T7 config: in the packaged
-    app ~/Documents/StaticFire/config.t7.toml (created once), else the example."""
-    if path and Path(path).exists() and \
-            load_config(path)["daq"]["backend"] == "labjack_t7":
-        return str(path)
-    if getattr(sys, "frozen", False):
-        from .appsupport import APP_DIR, bundled_file
-        p = APP_DIR / "config.t7.toml"
-        if not p.exists():
-            shutil.copy(bundled_file("config.t7.example.toml"), p)
-        return str(p)
-    return None
+    """The given config if there is one, else None: load_t7_config then finds one."""
+    return str(path) if path and Path(path).exists() else None
 
 
 def direct_config(path: str | None = None, connection: str | None = None,

@@ -4,9 +4,9 @@ an igniter (one digital output) with the same interface:
     daq.rate, daq.start(), daq.read_block() -> (t0, volts[n, ch]), daq.stop()
     igniter.set(on), igniter.state, igniter.error, igniter.close()
 
-Backends: "ni6008" (NI USB-6008 via nidaqmx, Windows/Linux x86),
-          "labjack_t7" (LabJack T7 via LJM, also runs on a Raspberry Pi),
-          simulator (--sim).
+Backends: "labjack_t7" (LabJack T7 via LJM, also runs on a Raspberry Pi), simulator (--sim).
+To add another DAQ: write its classes here, choose them by daq.backend in make_hardware
+and make_buzzer, and check its settings in config.validate.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import numpy as np
 
 log = logging.getLogger("hardware")
 
-BACKENDS = ("ni6008", "labjack_t7")
+BACKENDS = ("labjack_t7",)
 
 
 class IgniterBase:
@@ -49,89 +49,6 @@ class IgniterBase:
             self.error = f"{self.what}: {e}"
             log.error(self.error)
             self.state = False        # never report ON unless the write succeeded
-
-
-# =================================================================== NI USB-6008
-
-class NiDaq:
-    """Continuous multi-channel analog acquisition with nidaqmx."""
-
-    def __init__(self, cfg: dict):
-        import nidaqmx
-        from nidaqmx.constants import AcquisitionType, TerminalConfiguration
-        from nidaqmx.stream_readers import AnalogMultiChannelReader
-
-        self.rate = float(cfg["daq"]["rate_hz"])
-        self.block = max(1, int(self.rate * cfg["daq"]["block_s"]))
-        self.chans = cfg["channels"]
-        dev = cfg["daq"]["device"]
-
-        def term(name: str):
-            name = name.lower()
-            table = {
-                "diff": ("DIFF", "DIFFERENTIAL"),
-                "rse": ("RSE",),
-                "nrse": ("NRSE",),
-            }[name]
-            for attr in table:
-                if hasattr(TerminalConfiguration, attr):
-                    return getattr(TerminalConfiguration, attr)
-            raise ValueError(name)
-
-        self.task = nidaqmx.Task()
-        for c in self.chans:
-            r = float(c["range_v"])
-            self.task.ai_channels.add_ai_voltage_chan(
-                f"{dev}/{c['physical']}", terminal_config=term(c["terminal"]),
-                min_val=-r, max_val=r)
-        self.task.timing.cfg_samp_clk_timing(
-            self.rate, sample_mode=AcquisitionType.CONTINUOUS,
-            samps_per_chan=int(self.rate * 10))
-        self.reader = AnalogMultiChannelReader(self.task.in_stream)
-        self._buf = np.zeros((len(self.chans), self.block))
-        self.n_read = 0
-
-    def start(self) -> None:
-        self.task.start()
-        self.n_read = 0
-
-    def read_block(self) -> tuple[float, np.ndarray]:
-        """Blocks until one chunk is available. Returns (t0, volts[n, ch]),
-        t0 in seconds since acquisition start (sample-clock time)."""
-        self.reader.read_many_sample(self._buf, number_of_samples_per_channel=self.block,
-                                     timeout=5.0)
-        t0 = self.n_read / self.rate
-        self.n_read += self.block
-        return t0, self._buf.T.copy()
-
-    def stop(self) -> None:
-        try:
-            self.task.stop()
-        finally:
-            self.task.close()
-
-
-class NiIgniter(IgniterBase):
-    """Drives the fire relay/MOSFET from one 6008 digital line."""
-
-    def __init__(self, cfg: dict):
-        import nidaqmx
-        super().__init__(cfg)
-        self.task = nidaqmx.Task()
-        self.task.do_channels.add_do_chan(cfg["igniter"]["fire_line"])
-        self.set(False)           # drive the SAFE level immediately
-        if self.error:
-            raise RuntimeError(self.error)
-
-    def _write(self, on: bool) -> None:
-        level = (not on) if self.active_low else on
-        self.task.write(bool(level))
-
-    def close(self) -> None:
-        try:
-            self.set(False)
-        finally:
-            self.task.close()
 
 
 # =================================================================== LabJack T7
@@ -329,13 +246,6 @@ class T7Buzzer(T7Igniter):
         self.set(False)           # the T7 stays open: the igniter or DAQ closes it
 
 
-class NiBuzzer(NiIgniter):
-    what = "buzzer output"
-
-    def __init__(self, cfg: dict):
-        super().__init__(_buzzer_cfg(cfg))
-
-
 class SimBuzzer(IgniterBase):
     what = "buzzer output"
 
@@ -353,8 +263,6 @@ def make_buzzer(cfg: dict, simulate: bool = False, dev: T7Device | None = None):
     """Returns (output, close). dev: the T7 connection to share, if already open."""
     if simulate:
         return SimBuzzer(cfg), lambda: None
-    if cfg["daq"]["backend"] == "ni6008":
-        return NiBuzzer(cfg), lambda: None
     own = T7Device(cfg) if dev is None else None
     try:
         return T7Buzzer(cfg, dev or own), own.close if own else lambda: None
@@ -410,7 +318,7 @@ class SimIgniter:
 
 
 class SimDaq:
-    """Fake 6008: noise + a realistic thrust/pressure curve once the
+    """Fake DAQ: noise + a realistic thrust/pressure curve once the
     (simulated) igniter is energised. Honours the channel calibration so
     the whole pipeline (volts -> engineering units) is exercised."""
 
@@ -514,8 +422,6 @@ def make_hardware(cfg: dict, simulate: bool):
         return SimDaq(cfg, ig), ig
     backend = cfg["daq"]["backend"]
     if cfg["igniter"]["mode"] == "external":     # record only: never touch a DIO line
-        if backend == "ni6008":
-            return NiDaq(cfg), NullIgniter()
         if backend == "labjack_t7":
             dev = T7Device(cfg)
             try:
@@ -523,13 +429,6 @@ def make_hardware(cfg: dict, simulate: bool):
             except Exception:
                 dev.close()
                 raise
-    if backend == "ni6008":
-        ig = NiIgniter(cfg)
-        try:
-            return NiDaq(cfg), ig
-        except Exception:
-            ig.close()
-            raise
     if backend == "labjack_t7":
         dev = T7Device(cfg)
         try:
