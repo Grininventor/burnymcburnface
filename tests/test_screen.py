@@ -34,6 +34,14 @@ def test_view_never_shows_an_old_or_wrong_state():
     assert [x[0] for x in v["values"]] == ["thrust", "pressure"]
 
 
+def test_daq_not_connected():
+    v = screen.view(status(daq_err=screen.NO_DAQ, vals=[], cont=None), CHANS)
+    assert v["title"] == "DAQ not connected" and v["color"] == screen.BAD and "USB" in v["sub"]
+    assert v["tiles"][2][1] == "NO DAQ" and v["values"] == []
+    v = screen.view(status(daq_err=screen.NO_DAQ, state="FIRING"), CHANS)
+    assert v["title"] == "FIRING"                       # the state matters more
+
+
 def test_radio_and_hottest_thermocouple():
     def radio(**kw):
         return screen.view(status(**kw), CHANS)["tiles"][0][1:]
@@ -109,7 +117,7 @@ def test_draws_every_state(tmp_path):
                status(wx={"wind_ms": 3.4, "wind_deg": 248, "wind_gust_ms": 5.1, "temp_c": 13.9,
                           "humidity_pct": 60, "pressure_hpa": 1013.2}),
                status(wx={}), status(wx={"wind_ms": 0.0, "missing": "BME280, wind direction"}),
-               status(daq_err="x" * 300)):
+               status(daq_err="x" * 300), status(daq_err=screen.NO_DAQ, vals=[], cont=None)):
         scr.draw(screen.view(st, CHANS), 1, "12:00:00    20.0 GB free", False)
         assert scr.img.get_at((5, 5))[:3] == screen.view(st, CHANS)["color"]
 

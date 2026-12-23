@@ -20,6 +20,7 @@ from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, Val
                         caption,
                         kind_of, panel, sensor_problem, set_style, set_text, show_clock,
                         show_number)
+from .protocol import NO_DAQ
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
@@ -1039,6 +1040,10 @@ class FiringPage(QtWidgets.QWidget):
             extra = ("<br><span style='font-size:13px'>CLICK THIS WINDOW: "
                      "Esc does not reach it now</span>")
         big = state
+        no_daq = link and st.get("daq_err") == NO_DAQ
+        if no_daq and state == "SAFE":
+            big, col = NO_DAQ, STATE_COLORS["FIRING"]
+            extra = "<br><span style='font-size:13px'>plug in its USB cable at the stand</span>"
         if state == "COUNTDOWN":
             rem = self.caller.remaining(time.monotonic())
             big = f"T - {max(0.0, st.get('countdown', 0) if rem is None else rem):.1f}"
@@ -1065,7 +1070,7 @@ class FiringPage(QtWidgets.QWidget):
         else:
             set_text(self.b_rec, "● START RECORDING")
             style_button(self.b_rec, "#2a4170")
-        self.b_rec.setEnabled(safe or (link and bool(rec) and state == "POSTFIRE"))
+        self.b_rec.setEnabled((safe and not no_daq) or (link and bool(rec) and state == "POSTFIRE"))
 
         # ---- ARM, or START TEST / STOP RECORDING toggle (external mode)
         if mode == "external" and self.record:
@@ -1080,15 +1085,15 @@ class FiringPage(QtWidgets.QWidget):
             else:
                 set_text(self.b_arm, "▶ START TEST\n(record + wait for ignition)")
                 style_button(self.b_arm, "#d68910")
-                self.b_arm.setEnabled(safe and not rec)
+                self.b_arm.setEnabled(safe and not rec and not no_daq)
         else:
             set_text(self.b_arm, "ARM")
             style_button(self.b_arm, "#d68910")
-            self.b_arm.setEnabled(safe and mode != "external")
+            self.b_arm.setEnabled(safe and mode != "external" and not no_daq)
         self.update_fire_button()
         self.post_burn.setEnabled(state not in ("ARMED", "COUNTDOWN", "FIRING", "WAITING",
                                                 "POSTFIRE"))      # it is sent when arming
-        self.b_tare.setEnabled(safe)
+        self.b_tare.setEnabled(safe and not no_daq)
         set_style(self.ext_note, f"color:{theme.c('warn')};font-weight:bold")
         stand_sensors = st.get("sensors", {})
         for ch, cb in self.sensor_boxes.items():
@@ -1153,7 +1158,8 @@ class FiringPage(QtWidgets.QWidget):
             cell["ign"].set("ON" if st.get("ign") else "off",
                             "bad" if st.get("ign") else "text", bool(st.get("ign")))
         if link and st.get("daq_err"):
-            cell["rec"].set(f"DAQ ERROR: {st['daq_err']}", "bad", True)
+            cell["rec"].set(NO_DAQ if st["daq_err"] == NO_DAQ else f"DAQ ERROR: {st['daq_err']}",
+                            "bad", True)
         elif rec:
             cell["rec"].set(f"{rec_s:.0f} s", "bad", True)
         else:
@@ -1169,6 +1175,8 @@ class FiringPage(QtWidgets.QWidget):
             big = "FIRED"
             sub = (f"The igniter was on {ago // 60}:{ago % 60:02d} ago.\n"
                    "Wait before you approach.")
+        elif state == "SAFE" and st.get("daq_err") == NO_DAQ:
+            big, sub = "NO DAQ", "The DAQ is not connected: plug in its USB cable at the stand."
         elif state == "SAFE":
             sub = "Check that the range is clear, then press ARM."
         elif state == "ARMED":
@@ -1193,7 +1201,7 @@ class FiringPage(QtWidgets.QWidget):
         set_text(self.big_note, "Ignition only: no test data is recorded." + (
             " The weather is saved when it fires." if self.cl.weather else ""))
         if state == "SAFE":
-            col = theme.c("bad" if big == "CANNOT FIRE" else "ok" if ago is None else "warn")
+            col = theme.c("bad" if big in ("CANNOT FIRE", "NO DAQ") else "ok" if ago is None else "warn")
         elif state == "NO LINK":
             col = theme.c("muted")
         elif theme.is_dark():                # the state colours are backgrounds: too dark as text

@@ -268,6 +268,76 @@ def test_t7_full_fire_through_stand(fake_ljm, tmp_path):
     assert runs, "run file saved"
 
 
+class LJMError(Exception):
+    def __init__(self, code):
+        super().__init__(f"LJM library error code {code}")
+        self.errorCode = code
+
+
+def test_unplugged_and_plugged_in_again(fake_ljm, tmp_path):
+    """The stand starts without the T7, says so, and uses it as soon as it is there."""
+    from staticfire.stand import run_stand
+    cfg = t7_cfg(tmp_path)
+    plugged = False
+    real_open, real_read = fake_ljm.openS, fake_ljm.eStreamRead
+
+    def gone():
+        if not plugged:
+            fake_ljm.streaming = False
+            raise LJMError(1263)
+
+    def open_(*a):
+        if not plugged:
+            raise LJMError(1227)
+        return real_open(*a)
+    fake_ljm.openS = open_
+    fake_ljm.eStreamRead = lambda h: (gone(), real_read(h))[1]
+    nodes = []
+    th = threading.Thread(target=run_stand, daemon=True,
+                          args=(cfg, False, _NullTransport, nodes.append))
+    th.start()
+
+    def wait(cond, s=8):
+        end = time.monotonic() + s
+        while time.monotonic() < end:
+            if nodes:
+                nodes[-1].last_hb = time.monotonic()
+                if cond(nodes[-1]):
+                    return True
+            time.sleep(0.02)
+        return False
+
+    def live(n):
+        return n.running and not n.daq_error and len(n._hist) > 500 and n.status()["vals"]
+    try:
+        assert wait(lambda n: n.running and n.status()["daq_err"] == "DAQ not connected")
+        n = nodes[-1]
+        assert n.status()["vals"] == [] and n.status()["state"] == "SAFE"
+        for cmd in ("arm", "rec_start"):
+            ack = n.handle_cmd({"id": hash(cmd), "cmd": cmd, "meta": {}})
+            assert not ack["ok"] and ack["msg"] == "DAQ not connected"
+        assert n.handle_cmd({"id": 5, "cmd": "set_sensors", "sensors": {"thrust": "LC-1kN"}})["ok"]
+        time.sleep(0.3)
+        assert nodes[-1] is n                                       # it does not restart for nothing
+        plugged = True
+        assert wait(live)
+        n = nodes[-1]
+        assert n.status()["sensors"]["thrust"] == "LC-1kN"          # still the one chosen
+        assert not n.igniter.state and fake_ljm.dio_dir["FIO0"] == "in"
+        assert n.handle_cmd({"id": 6, "cmd": "arm", "meta": {}})["ok"]
+        time.sleep(0.3)
+        plugged = False                                             # pulled out while armed
+        assert wait(lambda m: m is not n and m.running and m.daq_error == "DAQ not connected")
+        assert nodes[-1].state == "SAFE" and nodes[-1].last_run     # what was recorded is saved
+        assert (tmp_path / "stand" / nodes[-1].last_run).exists()
+        plugged = True
+        assert wait(live) and nodes[-1].state == "SAFE"
+    finally:
+        nodes[-1].running = False
+        th.join(5)
+    assert not th.is_alive()
+
+
 def test_t7check_reads_without_touching_dio(fake_ljm, capsys):
     from staticfire import t7check
     fake_ljm.regs.update(HARDWARE_INSTALLED=15, FIRMWARE_VERSION=1.03,

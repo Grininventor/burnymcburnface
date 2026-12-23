@@ -19,6 +19,8 @@ from enum import IntEnum
 
 import numpy as np
 
+NO_DAQ = "DAQ not connected"       # daq_err in the status while the DAQ is unplugged
+
 
 class Msg(IntEnum):
     HEARTBEAT = 1    # station -> stand   json {} or {"hold": arm key, or 0} (SHIFT)

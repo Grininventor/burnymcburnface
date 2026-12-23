@@ -22,6 +22,7 @@ import sys
 import time
 
 from . import weather
+from .protocol import NO_DAQ
 from .config import load_config
 
 W, H = 800, 480
@@ -63,13 +64,16 @@ def view(st: dict | None, chans: list[dict]) -> dict:
     tiles = [("RADIO LINK", "OK", OK) if st.get("link") else ("RADIO LINK", lost, WARN),
              ("CONTINUITY", "not checked", IDLE) if cont is None else
              ("CONTINUITY", "OK", OK) if cont else ("CONTINUITY", "OPEN", WARN),
-             ("SENSORS", "ERROR", BAD) if st.get("daq_err") else ("SENSORS", "OK", OK),
+             ("SENSORS", "NO DAQ" if st.get("daq_err") == NO_DAQ else "ERROR", BAD)
+             if st.get("daq_err") else ("SENSORS", "OK", OK),
              ("RECORDING", f"{st.get('rec_s', 0):.0f} s", BAD) if st.get("rec")
              else ("RECORDING", "off", IDLE)]
     if st.get("daq_err"):
         sub = str(st["daq_err"])
         if state == "SAFE":         # may be the fire line that failed: never show green
             title, color = "FAULT", BAD
+            if sub == NO_DAQ:
+                title, sub = NO_DAQ, "Plug in its USB cable"
     values, temps = [], []
     for c, x in zip(chans, st.get("vals", [])):
         if c.get("plot", True):

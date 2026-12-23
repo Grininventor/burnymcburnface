@@ -224,8 +224,9 @@ Use `config.t7.example.toml` as the starting point.
 - The continuity sense node goes above 5 V while the relay is closed. Keep the igniter
   battery at 12 V or below, so the node stays inside the ±10 V input range.
 - If the USB link hiccups, LJM marks the lost samples; they are stored as gaps (NaN) and
-  interpolated in the analysis. A T7 disconnect shows as a hardware error on the station
-  and disarms the stand.
+  interpolated in the analysis. If the T7 is unplugged, the station and the stand's screen say
+  **DAQ not connected** and the stand disarms. It continues by itself once the T7 is plugged in
+  again, also if it was missing at the start. Tare again after that.
 
 ### Fire circuit
 ```
@@ -517,7 +518,8 @@ If the stand computer fails, plug the T7 into the station laptop. In the station
   `connection = "ETHERNET"` and `device = "<the T7's IP address>"` in the config, or add
   `--connection ETHERNET --device <IP>`.
 - The program keeps the laptop awake, but **closing the lid still puts it to sleep**.
-- If the T7 is unplugged, what was recorded is saved. Restart the program to reconnect.
+- If the T7 is unplugged, what was recorded is saved and the station says **DAQ not connected**.
+  Open the page again to reconnect. (A separate stand computer reconnects by itself.)
 - It uses the same config as the rest of the station; the packaged app's is
   `~/Documents/StaticFire/config.toml`. **Try this mode before test day.**
 

@@ -65,6 +65,9 @@ def t7_ain_number(physical: str) -> int:
     return int(p[3:])
 
 
+# LJM errors that mean the T7 is not there (any more)
+LJM_GONE = (1224, 1226, 1227, 1231, 1236, 1239, 1240, 1261, 1262, 1263, 1264, 1314)
+
 LJM_PAGE = "https://support.labjack.com/docs/ljm-software-installer-downloads-t4-t7-t8-digit"
 
 
@@ -83,6 +86,14 @@ def load_ljm():
     return ljm
 
 
+class DaqMissing(RuntimeError):
+    """The DAQ is not connected, or can't be opened."""
+
+
+def daq_gone(e: Exception) -> bool:
+    return isinstance(e, DaqMissing) or getattr(e, "errorCode", None) in LJM_GONE
+
+
 class T7Device:
     """One shared LJM connection for the T7 (streaming + fire line)."""
 
@@ -93,7 +104,7 @@ class T7Device:
         try:
             self.handle = ljm.openS("T7", conn, ident)
         except Exception as e:
-            raise RuntimeError(
+            raise DaqMissing(
                 f"cannot open the T7 (connection {conn}, device {ident}): {e}. Check the "
                 "cable (some USB cables only charge) and that no other program, such as "
                 "Kipling, is using it") from e
@@ -275,7 +286,7 @@ def make_buzzer(cfg: dict, simulate: bool = False, dev: T7Device | None = None):
 # =================================================================== Simulator
 
 class NullIgniter:
-    """External ignition mode: this program has no fire output at all."""
+    """External ignition mode, or no DAQ: this program has no fire output at all."""
 
     def __init__(self, on_close=None):
         self.state = False
@@ -284,11 +295,33 @@ class NullIgniter:
 
     def set(self, on: bool) -> None:
         if on:
-            raise RuntimeError("external ignition mode has no fire output")
+            raise RuntimeError("there is no fire output")
 
     def close(self) -> None:
         if self._on_close:
             self._on_close()
+
+
+class NoDaq:
+    """Stands in while the DAQ is not connected: there is nothing to read."""
+
+    def __init__(self, cfg: dict):
+        self.rate = float(cfg["daq"]["rate_hz"])
+
+    def start(self) -> None:
+        raise DaqMissing("no DAQ")
+
+    def stop(self) -> None:
+        pass
+
+
+def daq_present(cfg: dict) -> bool:
+    """Can the DAQ be opened now? It is closed again. Can take a few seconds."""
+    try:
+        T7Device(cfg).close()
+        return True
+    except DaqMissing:
+        return False
 
 
 class SimIgniter:

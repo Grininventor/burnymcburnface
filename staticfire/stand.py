@@ -56,7 +56,8 @@ from . import protocol as P, t7clock
 from .config import MAX_POST_BURN_S, apply_sensor, load_config
 from .arming import make_arming
 from .buzzer import BuzzerDriver
-from .hardware import make_buzzer, make_hardware, volts_to_eng
+from .hardware import (DaqMissing, NoDaq, NullIgniter, daq_gone, daq_present, make_buzzer,
+                       make_hardware, volts_to_eng)
 from .runfile import Recorder
 from .transport import make_transport
 from .weather import make_weather, save_fire_file
@@ -68,13 +69,20 @@ WAITING = "WAITING"          # external mode: recording, waiting for the other s
 
 
 class StandNode:
-    def __init__(self, cfg: dict, simulate: bool = False, transport=None):
+    def __init__(self, cfg: dict, simulate: bool = False, transport=None, no_daq: bool = False):
+        """no_daq: run without the DAQ, which is not connected. Nothing can be armed or recorded."""
         self.cfg = cfg
         self.chans = cfg["channels"]
         self.names = [c["name"] for c in self.chans]
-        self.daq, self.igniter = make_hardware(cfg, simulate)
+        self.no_daq = no_daq
+        self.daq, self.igniter = ((NoDaq(cfg), NullIgniter()) if no_daq
+                                  else make_hardware(cfg, simulate))
+        self.reconnect = False            # set by run_stand: end when the DAQ comes or goes
+        self.daq_changed = False
+        self._probe: threading.Thread | None = None
+        self._next_probe = 0.0
         self.simulate = simulate
-        self.arming = make_arming(cfg, simulate, self.igniter)
+        self.arming = None if no_daq else make_arming(cfg, simulate, self.igniter)
         self.weather = make_weather(cfg, simulate)
         self.fired: dict | None = None            # weather at the last firing
         self._next_wx = self._next_utc = 0.0
@@ -113,7 +121,7 @@ class StandNode:
         self.daq_time = 0.0               # sample-clock time of last block end
         self.daq_time_mono = time.monotonic()
         self.last_run = ""
-        self.daq_error = ""
+        self.daq_error = P.NO_DAQ if no_daq else ""
         self.running = False
         self.buzzer: BuzzerDriver | None = None
         self.buzzer_error = ""
@@ -305,6 +313,31 @@ class StandNode:
             if self.rec.active and self.state == SAFE and self.rec.n / self.daq.rate > \
                     self.cfg["recording"]["max_record_s"]:
                 self._finish_recording()
+            if self.reconnect:
+                self._watch_daq(now)
+
+    def _watch_daq(self, now: float) -> None:
+        """Unplugged: end once safe, with the recording saved, and start without the DAQ.
+        Plugged in: end, to start again with it. See run_stand."""
+        if self.state != SAFE or self.daq_error != P.NO_DAQ:
+            return
+        if not self.no_daq:
+            if self.rec.active:
+                self._finish_recording()
+            self.daq_changed = True
+            self.running = False
+        elif now >= self._next_probe and not (self._probe and self._probe.is_alive()):
+            self._next_probe = now + 2.0
+
+            def probe():
+                if daq_present(self.cfg):
+                    self.daq_changed = True
+                    self.running = False
+            self._probe = threading.Thread(target=probe, daemon=True, name="probe")
+            self._probe.start()
+
+    def _hw_msg(self, err: str) -> str:
+        return err if err == P.NO_DAQ else f"hardware error: {err}"
 
     def _end_wait(self, reason: str) -> None:
         """External mode: leave WAITING without an ignition; keep the data."""
@@ -642,7 +675,7 @@ class StandNode:
                 if self.state != SAFE:
                     return {"ok": False, "msg": f"cannot start from {self.state}"}
                 if self.daq_error:
-                    return {"ok": False, "msg": f"hardware error: {self.daq_error}"}
+                    return {"ok": False, "msg": self._hw_msg(self.daq_error)}
                 self._auto_tare()
                 if not self.rec.active:
                     self.rec.start(self._with_weather(dict(
@@ -664,7 +697,7 @@ class StandNode:
                     return {"ok": False, "msg": f"cannot arm from {self.state}"}
                 if self.daq_error or self.igniter.error:
                     return {"ok": False,
-                            "msg": f"hardware error: {self.daq_error or self.igniter.error}"}
+                            "msg": self._hw_msg(self.daq_error or self.igniter.error)}
                 if s["require_continuity"] and not self.continuity_ok():
                     return {"ok": False, "msg": "NO IGNITER CONTINUITY"}
                 a = self.arming
@@ -742,6 +775,8 @@ class StandNode:
                         "tare": dict(zip(self.names, self.tare.round(4).tolist()))}
 
             if cmd == "rec_start":
+                if self.daq_error:
+                    return {"ok": False, "msg": self._hw_msg(self.daq_error)}
                 if self.rec.active:
                     return {"ok": False, "msg": "already recording"}
                 if self.ign_only and self.state != SAFE:
@@ -848,8 +883,9 @@ class StandNode:
                 self.rec.write(t0, dt, volts)
                 self._telemetry(t0, dt, volts)
         except Exception as e:
-            log.exception("DAQ failure")
-            self.daq_error = str(e)
+            if not self.no_daq:
+                log.exception("DAQ failure")
+            self.daq_error = P.NO_DAQ if daq_gone(e) else str(e)
             with self.lock:
                 self.igniter.set(False)
         finally:
@@ -913,6 +949,8 @@ class StandNode:
             "sensors": {c["name"]: c["sensor"] for c in self.chans if c.get("sensor")},
             "vals": [round(float(v), 3) for v in self.latest_eng],
         }
+        if self.daq_error:                    # never show the last values as if they were live
+            st["vals"], st["cont"] = [], None
         if self.impulse is not None:
             st["imp"] = round(self.impulse, 1)
         if self.arming:
@@ -938,7 +976,7 @@ class StandNode:
         # external mode: no outputs at all, and this program can't know when the other
         # system is armed
         speaker = self.speaker if self.simulate else None
-        if self.external or not (speaker or self.cfg["buzzer"]["line"]):
+        if self.external or self.no_daq or not (speaker or self.cfg["buzzer"]["line"]):
             return
         try:
             out = speaker or make_buzzer(self.cfg, self.simulate, getattr(self.igniter, "dev", None))[0]
@@ -964,8 +1002,6 @@ class StandNode:
         st["link"] = quiet is not None and quiet < self.cfg["safety"]["link_timeout_s"]
         st["tz"] = t7clock.zone_min()
         st["link_s"] = None if quiet is None else round(quiet, 1)
-        if self.daq_error:                    # never show the last values as if they were live
-            st["vals"], st["cont"] = [], None
         if self.weather:
             if now >= self._screen_wx[0]:
                 self._screen_wx = (now + 1.0, self._wx())
@@ -992,7 +1028,8 @@ class StandNode:
         if self.weather:
             self.weather.start()
         log.info("stand node running (%s), channels: %s",
-                 "SIMULATOR" if self.simulate else self.cfg["daq"]["backend"], self.names)
+                 "SIMULATOR" if self.simulate else P.NO_DAQ if self.no_daq
+                 else self.cfg["daq"]["backend"], self.names)
         try:
             while self.running:
                 data = self.tx.read(0.02)
@@ -1037,6 +1074,29 @@ class StandNode:
                 self.weather.stop()
 
 
+def run_stand(cfg: dict, simulate: bool = False, transport=None, started=lambda node: None) -> None:
+    """Run the stand. Without the DAQ it runs too, says so, and starts again with the DAQ as
+    soon as that is plugged in: every line is then set to safe first, as at any start. The
+    sensors chosen are kept (they are in cfg); the tare is not."""
+    old, no_daq = None, False
+    while True:
+        try:
+            node = StandNode(cfg, simulate, transport and transport(), no_daq)
+        except DaqMissing as e:
+            log.warning("%s: %s", P.NO_DAQ, e)
+            no_daq = True
+            continue
+        if old:
+            node.last_run, node.fired = old.last_run, old.fired
+        node.reconnect = not simulate
+        started(node)
+        node.run()
+        if not node.daq_changed:
+            return
+        old, no_daq = node, not node.no_daq
+        log.info("the DAQ was %s", "unplugged" if no_daq else "connected")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Static fire stand node")
     ap.add_argument("--config", default="config.toml")
@@ -1045,9 +1105,8 @@ def main(argv=None) -> None:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config(a.config)
-    node = StandNode(cfg, simulate=a.sim)
     try:
-        node.run()
+        run_stand(cfg, a.sim)
     except KeyboardInterrupt:
         pass
 
