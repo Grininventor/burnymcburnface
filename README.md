@@ -556,7 +556,7 @@ That cable is also the link between station and stand until you have radios.
    and starts the stand **simulator** and the status screen at every boot. With `--t7` it uses the
    real T7 instead.
 7. Start the station with the same config:
-   `.venv/bin/python -m staticfire.app --config config.usb.toml --open station`
+   `.venv/bin/python -m staticfire.station --config config.usb.toml --open station`
 
 Run step 6 again after changing the program or `config.usb.toml`; recordings on the Pi are kept.
 A Pi without internet forgets the time when it loses power. A **T7-Pro** has a clock with its own

@@ -671,3 +671,8 @@ def main(argv=None, default_config: str | None = None) -> None:
         # once the window is up: connecting can take a moment, or show a message
         QtCore.QTimer.singleShot(0, lambda: w.go(page))
     sys.exit(app.exec())
+
+
+if __name__ == "__main__":        # the same as python -m staticfire.station
+    from staticfire.app import main as run
+    run()
