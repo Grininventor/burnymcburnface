@@ -63,17 +63,19 @@ offset_v = 1.25           # 0 for AD8495 boards without the 1.25 V reference
 # --------------------------------------------------------------- channels
 # physical : AIN0..AIN13. Only AIN0-AIN3 are on the T7's own screw terminals;
 #            AIN4-AIN13 need a CB37 terminal board on its DB37 connector.
-# terminal : "diff" uses AINn(+)/AIN(n+1)(-) and needs an EVEN n (AIN0, AIN2, ...)
-#            "rse"  single-ended against GND
+# terminal : "rse"  single-ended against GND
+#            "diff" uses AINn(+)/AIN(n+1)(-) and needs an EVEN n (AIN0, AIN2, ...)
 # range_v  : 10, 1, 0.1 or 0.01. 0-10 V sensors use 10.
-# 0-10 V sensors: "diff" with signal(+) on AINn and signal(-)/GND on AIN(n+1).
 # plot_group: channels with the same plot_group share one live graph
 # tare     : zero against the pre-fire baseline (analysis, and the Tare button)
+#
+# As it is here, everything fits on the T7 itself: sensor signal to the AIN, sensor GND to a
+# GND terminal next to it. An input with nothing connected shows random values.
 
 [[channels]]
 name     = "thrust"
-physical = "AIN0"         # AIN0(+) / AIN1(-)
-terminal = "diff"
+physical = "AIN0"
+terminal = "rse"
 range_v  = 10.0
 tare     = true
 sensors  = ["LC-1kN", "LC-5kN", "LC-10kN", "LC-20kN", "LC-50kN"]
@@ -82,8 +84,8 @@ sensor   = "LC-5kN"       # default; choose in the station before each test
 [[channels]]
 name     = "pressure"
 plot_group = "pressure"
-physical = "AIN2"         # AIN2(+) / AIN3(-)
-terminal = "diff"
+physical = "AIN1"
+terminal = "rse"
 range_v  = 10.0
 tare     = true           # zero = air pressure before ignition (gauge or absolute sensor)
 sensors  = ["P-250bar", "P-400bar"]
@@ -92,7 +94,7 @@ sensor   = "P-250bar"
 [[channels]]
 name     = "continuity"   # sense node of the continuity divider (see README)
 unit     = "V"
-physical = "AIN4"
+physical = "AIN3"
 terminal = "rse"
 range_v  = 10.0
 scale    = 1.0
@@ -101,70 +103,74 @@ plot     = false
 
 [[channels]]
 name       = "pressure2"  # recorded and plotted; the analysis uses "pressure"
-physical   = "AIN12"      # AIN12(+) / AIN13(-)
-terminal   = "diff"
+physical   = "AIN2"
+terminal   = "rse"
 range_v    = 10.0
 tare       = true
 plot_group = "pressure"
 sensors    = ["P-250bar", "P-400bar"]
 sensor     = "P-250bar"
 
-# Thermocouples: AD8495 board OUT to the AIN, board GND to the CB37's AGND.
-# Not all fitted? Delete those blocks: an unconnected input shows random values.
+# With a CB37 board you can wire the sensors differentially, which rejects noise on long cables:
+# signal(+) on AINn, sensor GND on AIN(n+1), and terminal = "diff". For example thrust on AIN0,
+# pressure on AIN2, pressure2 on AIN12, and continuity (rse) on AIN4.
+#
+# It also has room for thermocouples: AD8495 board OUT to the AIN, board GND to the CB37's AGND.
+# Remove the "# " in front of the ones that are fitted.
 
-[[channels]]
-name       = "tc1"
-physical   = "AIN5"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc1"
+# physical   = "AIN5"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
-[[channels]]
-name       = "tc2"
-physical   = "AIN6"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc2"
+# physical   = "AIN6"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
-[[channels]]
-name       = "tc3"
-physical   = "AIN7"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc3"
+# physical   = "AIN7"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
-[[channels]]
-name       = "tc4"
-physical   = "AIN8"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc4"
+# physical   = "AIN8"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
-[[channels]]
-name       = "tc5"
-physical   = "AIN9"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc5"
+# physical   = "AIN9"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
-[[channels]]
-name       = "tc6"
-physical   = "AIN10"
-terminal   = "rse"
-range_v    = 10.0
-plot_group = "temperature"
-sensors    = ["TC-K"]
-sensor     = "TC-K"
+# [[channels]]
+# name       = "tc6"
+# physical   = "AIN10"
+# terminal   = "rse"
+# range_v    = 10.0
+# plot_group = "temperature"
+# sensors    = ["TC-K"]
+# sensor     = "TC-K"
 
 # --------------------------------------------------------------- igniter
 [igniter]

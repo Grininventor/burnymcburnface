@@ -173,7 +173,7 @@ The example configs are set up for amplified **0–10 V load cells (1, 5, 10, 20
 50 kN) and pressure transducers (250 and 400 bar)**. These connect straight to the 6008
 or the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
 
-- **Wiring:** use differential inputs, signal(+) to the + input and the sensor's
+- **Wiring:** where there are enough inputs (6008, or T7 with CB37), use differential inputs, signal(+) to the + input and the sensor's
   signal(−) or output ground to the − input. That avoids errors from voltage drop in
   shared ground wires. Power the sensors from their own supply (usually 12–30 V, check
   the datasheets). Neither DAQ can power them, so the stand needs a 24 V battery or a
@@ -226,10 +226,22 @@ or the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
 Use `config.t7.example.toml` as the starting point.
 - Channels are `AIN0`..`AIN13`. `terminal = "diff"` pairs AIN0/AIN1, AIN2/AIN3, … and
   needs the even channel (AIN0, AIN2, …). `"rse"` is single-ended against GND.
-- **Only AIN0–AIN3 are on the T7's own screw terminals.** The thrust and pressure sensors
-  use all four. AIN4–AIN13 (igniter continuity, second pressure
-  sensor, thermocouples) need LabJack's **CB37**
-  terminal board on the DB37 connector.
+- **Only AIN0–AIN3 are on the T7's own screw terminals.** The example config fits on those four,
+  single-ended (sensor ground to a GND terminal of the T7):
+
+  | T7 terminal | Connected to |
+  |---|---|
+  | AIN0 | load cell |
+  | AIN1 | pressure 1 (used in the analysis) |
+  | AIN2 | pressure 2 |
+  | AIN3 | igniter continuity |
+  | FIO0 | fire relay |
+  | FIO2 | servo of the arming switch (`servo_line`), if fitted |
+  | FIO3 | SHIFT relay (`shift_line`), if fitted |
+  | FIO1 | free: the buzzer, or the second pole of the arming switch (`switch_line`) |
+
+  AIN4–AIN13 (thermocouples, differential wiring) need LabJack's **CB37** terminal board on the
+  DB37 connector.
 - Ranges are ±10, ±1, ±0.1 and ±0.01 V. Your 0–10 V sensors use ±10 V. (The high-gain
   ranges would let a bare, unamplified load-cell bridge be wired straight in; LabJack's
   stream-mode tables list the maximum rate for each range.)
@@ -321,13 +333,15 @@ put the camera (or its microphone) near the buzzer, or allow for the distance.
 ### Other sensor types
 - 0.5–4.5 V ratiometric pressure sensors: `offset_v = 0.5`, `scale = full_scale / 4.0`,
   powered from a clean 5 V supply.
-- 4–20 mA transmitters: add a precision shunt resistor (e.g. 250 Ω gives 1–5 V), then
+- 4–20 mA transmitters: add a precision shunt resistor (e.g. 250 Ω gives 1–5 V) from the input to
+  GND, never connect them without it (the loop's supply could reach the input), then
   `offset_v = 1.0`, `scale = full_scale / 4.0`.
 
 ### Thermocouples (T7)
 Use one **AD8495 board** per type K thermocouple, powered from the T7's 5 V (VS). Its output
-goes to the T7 on the ±10 V range, so all channels stay at full rate. `config.t7.example.toml`
-uses 13 of the T7's 14 inputs, all at 1 kHz:
+goes to the T7 on the ±10 V range, so all channels stay at full rate. They need
+the **CB37** board. `config.t7.example.toml` has them commented out; with differential sensors the
+CB37 has room for everything, all at 1 kHz:
 
 | Inputs | Connected to |
 |---|---|

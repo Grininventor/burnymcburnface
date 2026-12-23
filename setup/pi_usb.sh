@@ -14,7 +14,10 @@ user="${1:-}"; what="${2:-}"
 make_config() {                            # the same file for the Pi and the station app
   [ -f config.usb.toml ] && return
   sed -e 's|^type  *= "serial"|type            = "udp"|' \
-      -e "s|^stand_host  *=.*|stand_host      = \"$host\"|" config.t7.example.toml > config.usb.toml
+      -e "s|^stand_host  *=.*|stand_host      = \"$host\"|" \
+      -e 's|^max_bytes_per_s *=.*|max_bytes_per_s = 0             # no limit: the cable is fast|' \
+      -e 's|^chunk_size  *=.*|chunk_size      = 1200          # still fits in one network packet|' \
+      config.t7.example.toml > config.usb.toml
   echo "Made config.usb.toml"
 }
 if [ "$user" = --config ]; then make_config; exit; fi

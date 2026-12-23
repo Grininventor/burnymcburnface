@@ -169,7 +169,8 @@ def test_six_thermocouples(tmp_path, monkeypatch):
     from staticfire.config import load_config
     from staticfire.dashboard import KINDS, LiveGraph, ValueCard, kind_of
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    ch = load_config("config.t7.example.toml")["channels"]
+    from test_backends import cb37_config
+    ch = load_config(cb37_config(tmp_path))["channels"]
     idx = {k: [i for i, c in enumerate(ch) if kind_of(c) == k] for k in KINDS}
     assert [len(idx[k]) for k in KINDS] == [1, 2, 6, 1]
     vals = [float(i) for i in range(len(ch))]

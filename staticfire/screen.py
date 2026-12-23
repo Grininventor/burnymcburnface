@@ -243,6 +243,9 @@ def main(argv=None) -> None:
     ap.add_argument("--window", action="store_true", help="window instead of full screen")
     a = ap.parse_args(argv)
     cfg = load_config(a.config)
+    if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm":
+        # Raspberry Pi without a desktop: SDL's own choice, "opengl", gives a black screen there
+        os.environ.setdefault("SDL_RENDER_DRIVER", "opengles2")
     import pygame as pg
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

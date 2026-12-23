@@ -117,8 +117,30 @@ def t7_cfg(tmp_path):
     return cfg
 
 
+def cb37_config(tmp_path):
+    """The example, with the thermocouples of the CB37 board that are commented out in it."""
+    text = (ROOT / "config.t7.example.toml").read_text(encoding="utf-8")
+    a, b = text.index('# [[channels]]\n# name       = "tc1"'), text.index("[igniter]")
+    lines = [x[2:] if x.startswith("# ") and not x.startswith("# --") else x
+             for x in text[a:b].splitlines()]
+    p = tmp_path / "cb37.toml"
+    p.write_text(text[:a] + "\n".join(lines) + "\n" + text[b:], encoding="utf-8")
+    return p
+
+
+def test_t7_alone_is_enough():
+    """No channel or line of the example needs a terminal board."""
+    cfg = load_config(ROOT / "config.t7.example.toml")
+    used = [c["physical"] for c in cfg["channels"]]
+    assert sorted(used) == ["AIN0", "AIN1", "AIN2", "AIN3"]
+    assert {c["terminal"] for c in cfg["channels"]} == {"rse"}
+
+
 def test_t7_configures_channels(fake_ljm, tmp_path):
     cfg = t7_cfg(tmp_path)
+    for name, ain, term in (("thrust", "AIN0", "diff"), ("pressure", "AIN2", "diff"),
+                            ("pressure2", "AIN12", "diff"), ("continuity", "AIN4", "rse")):    # with a CB37
+        next(c for c in cfg["channels"] if c["name"] == name).update(physical=ain, terminal=term)
     daq, ig = make_hardware(cfg, simulate=False)
     r = fake_ljm.regs
     assert r["AIN0_RANGE"] == 10.0 and r["AIN0_NEGATIVE_CH"] == 1     # differential
@@ -141,7 +163,7 @@ def test_t7_configures_channels(fake_ljm, tmp_path):
 
 
 def test_t7_example_channels(tmp_path):
-    chans = t7_cfg(tmp_path)["channels"]
+    chans = load_config(cb37_config(tmp_path))["channels"]
     used = []
     for c in chans:
         n = int(c["physical"][3:])
