@@ -555,8 +555,11 @@ That cable is also the link between station and stand until you have radios.
    `.venv/bin/python -m staticfire.app --config config.usb.toml --open station`
 
 Run step 6 again after changing the program or `config.usb.toml`; recordings on the Pi are kept.
-A Pi without internet forgets the time when it loses power: `bash setup/pi_usb.sh USERNAME --clock`
-sets it again, or fit the official RTC battery. A VPN on the Mac can block the connection. If the Pi
+A Pi without internet forgets the time when it loses power. A **T7-Pro** has a clock with its own
+battery, so with `--t7` the stand takes the time from it before each start. `bash setup/pi_usb.sh
+USERNAME --clock` sets the clocks of the Pi and, if plugged in, the T7-Pro from the Mac; do that now
+and then, as every clock drifts. `python -m staticfire.t7clock` only compares them. The station
+warns in its event log when the stand's clock is more than a minute off. A VPN on the Mac can block the connection. If the Pi
 restarts by itself, the Mac's USB port gives too little power for it.
 
 **The USB cable is for testing at a desk only. Never fire a real igniter this way:** it keeps you

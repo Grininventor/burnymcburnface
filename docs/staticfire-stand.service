@@ -9,6 +9,8 @@ After=network.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/DAQ
+# The time from the T7-Pro's clock, as root (+). The stand starts even if this fails (-)
+ExecStartPre=-+/usr/bin/env PYTHONDONTWRITEBYTECODE=1 timeout 20 /home/pi/DAQ/.venv/bin/python -m staticfire.t7clock --use --config config.toml
 ExecStart=/home/pi/DAQ/.venv/bin/python -m staticfire.stand --config config.toml
 Restart=on-failure
 RestartSec=3

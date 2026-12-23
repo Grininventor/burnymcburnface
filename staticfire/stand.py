@@ -77,7 +77,7 @@ class StandNode:
         self.arming = make_arming(cfg, simulate, self.igniter)
         self.weather = make_weather(cfg, simulate)
         self.fired: dict | None = None            # weather at the last firing
-        self._next_wx = 0.0
+        self._next_wx = self._next_utc = 0.0
         self._screen_wx: tuple[float, dict | None] = (0.0, None)   # read again at, weather
         self.switch_due: float | None = None      # the switch must be on by then
         self.fire_mode = "free"                   # "hold": letting go of SHIFT aborts
@@ -399,6 +399,9 @@ class StandNode:
         has better things to do."""
         st = self.status()
         now = time.monotonic()
+        if now >= self._next_utc:
+            self._next_utc = now + 5.0
+            st["utc"] = round(time.time())       # the station compares it with its own clock
         if self.weather and now >= self._next_wx:
             self._next_wx = now + 1.0
             st["wx"] = self._wx()

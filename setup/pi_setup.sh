@@ -92,9 +92,14 @@ fi
 if [[ " $* " == *" --stand "* || " $* " == *" --sim "* ]]; then
   sim=""; [[ " $* " == *" --sim "* ]] && sim=" --sim"
   sed -e "s|^User=.*|User=$USER|" -e "s|/home/pi/DAQ|$PWD|g" -e "/^ExecStart=/s|\$|$sim|" \
+    ${sim:+-e /^ExecStartPre=/d} \
     docs/staticfire-stand.service | sudo tee /etc/systemd/system/staticfire-stand.service >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl enable staticfire-stand
+  if [ -z "$sim" ] && [ "${CLOCK_IS_RIGHT:-}" = 1 ]; then      # set by pi_usb.sh, from the Mac
+    sudo systemctl stop staticfire-stand
+    .venv/bin/python -m staticfire.t7clock --set || true
+  fi
   sudo systemctl restart staticfire-stand
   echo "Stand program installed${sim:+ (SIMULATOR)}. Its log: journalctl -u staticfire-stand -f"
   [ -z "$sim" ] || exit 0

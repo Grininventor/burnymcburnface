@@ -2,8 +2,8 @@
 # Run on the Mac: sets up the Raspberry Pi through its USB cable. Neither needs internet.
 #   bash setup/pi_usb.sh USERNAME             # copy the program, install it, run the simulator
 #   bash setup/pi_usb.sh USERNAME --t7        # the same with the real T7 instead of the simulator
-#   bash setup/pi_usb.sh USERNAME --clock     # only set the Pi's clock (it forgets the time
-#                                             # without power, unless it has an RTC battery)
+#   bash setup/pi_usb.sh USERNAME --clock     # only set the clocks of the Pi and the T7-Pro. The Pi
+#                                             # forgets the time without power, the T7-Pro doesn't
 # Run it again after changing the program or config.usb.toml. Recordings on the Pi are kept.
 # Get the files for the Pi first, once, with internet:  python3 setup/fetch_offline.py
 set -euo pipefail
@@ -27,9 +27,14 @@ if ! nc -z -G 5 "$host" 22 2>/dev/null; then
   echo "or Tailscale is on, switch it off while you do this."
   exit 1
 fi
-clock='sudo date -u -s "@NOW" >/dev/null && { sudo hwclock -w 2>/dev/null || true; } && echo "Clock: $(date)"'
+zone=$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')      # recordings are named in local time
+clock='{ sudo timedatectl set-timezone "ZONE" || true; } && sudo date -u -s "@NOW" >/dev/null && { sudo hwclock -w 2>/dev/null || true; } && echo "Clock: $(date)"'
+clock=${clock/ZONE/$zone}
 if [ "$what" = --clock ]; then
-  ssh -t "$user@$host" "${clock/NOW/$(date +%s)}"
+  t7='cd DAQ && on=$(systemctl is-active staticfire-stand); sudo systemctl stop staticfire-stand
+    .venv/bin/python -m staticfire.t7clock --set
+    [ "$on" != active ] || sudo systemctl start staticfire-stand'
+  ssh -t "$user@$host" "${clock/NOW/$(date +%s)}; $t7"
   exit
 fi
 [ -f setup/offline/ljm.zip ] || { echo "First run:  python3 setup/fetch_offline.py"; exit 1; }
@@ -41,7 +46,7 @@ rsync -a --exclude .venv --exclude .git --exclude build --exclude dist --exclude
 rsync -a config.example.toml config.t7.example.toml "$user@$host:DAQ/"
 rsync -ab --suffix=.old config.usb.toml "$user@$host:DAQ/config.toml"
 # asks for the Pi's password if its sudo needs one
-ssh -t "$user@$host" "${clock/NOW/$(date +%s)} && bash DAQ/setup/pi_setup.sh --screen $run"
+ssh -t "$user@$host" "${clock/NOW/$(date +%s)} && CLOCK_IS_RIGHT=1 bash DAQ/setup/pi_setup.sh --screen $run"
 echo
 echo "Now start the station app with the same config:"
 echo "  .venv/bin/python -m staticfire.app --config config.usb.toml --open station"

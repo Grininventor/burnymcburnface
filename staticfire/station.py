@@ -232,6 +232,7 @@ class FiringPage(QtWidgets.QWidget):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
         self.log.setFixedHeight(96)
+        self.clock_said = False
         self.log_title = caption("Event log")
         bottom.addWidget(self.log_title)
         bottom.addWidget(self.log)
@@ -770,7 +771,20 @@ class FiringPage(QtWidgets.QWidget):
                 self.reset_peaks()
             self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
 
+    def check_clock(self, utc: float) -> None:
+        """The stand names the recordings after its own clock. Said once per connection."""
+        off = utc - time.time()
+        if abs(off) > 60 and not self.clock_said:
+            self.clock_said = True
+            for unit, n in (("days", 86400), ("hours", 3600), ("minutes", 60)):
+                if abs(off) >= 2 * n or n == 60:
+                    break
+            self.say(f"CHECK the stand's clock: it is about {abs(off) / n:.0f} {unit} "
+                     f"{'ahead' if off > 0 else 'behind'}. Recordings get that date", True)
+
     def on_status(self, st: dict):
+        if "utc" in st:
+            self.check_clock(st["utc"])
         prev, self.state = self.state, st.get("state", "?")
         if self.state != "SAFE":
             self.main.stand_busy()
