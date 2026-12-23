@@ -536,6 +536,32 @@ If the stand computer fails, plug the T7 into the station laptop. In the station
 - The packaged app uses its own `~/Documents/StaticFire/config.t7.toml` if `config.toml`
   isn't for a T7. Enter the same calibrations there. **Try this mode before test day.**
 
+### Stand: Raspberry Pi 5 over USB, without internet
+The Pi never needs internet: the Mac gets the files once and hands them over through the USB cable.
+That cable is also the link between station and stand until you have radios.
+1. On the Mac, once, with internet: `python3 setup/fetch_offline.py` (about 190 MB, in
+   `setup/offline`, not in Git).
+2. In Raspberry Pi Imager choose Raspberry Pi 5 and *Raspberry Pi OS Lite (64-bit)*. Set the
+   hostname (`burny`), a username and password, and SSH with password. Leave Wi-Fi empty.
+3. Take the card out and put it back in, then, **before its first start in the Pi**:
+   `bash setup/prepare_card.sh`. It makes the USB-C socket a network connection. Eject the card.
+4. Put it in the Pi and connect the Pi's USB-C socket to the Mac with a cable that carries data.
+   The first start takes a few minutes. The Pi's address is always `10.12.194.1`.
+5. `ssh-copy-id USERNAME@10.12.194.1`, so that you type the password only once.
+6. `bash setup/pi_usb.sh USERNAME` sets the Pi's clock, copies the program, installs everything,
+   and starts the stand **simulator** and the status screen at every boot. With `--t7` it uses the
+   real T7 instead.
+7. Start the station with the same config:
+   `.venv/bin/python -m staticfire.app --config config.usb.toml --open station`
+
+Run step 6 again after changing the program or `config.usb.toml`; recordings on the Pi are kept.
+A Pi without internet forgets the time when it loses power: `bash setup/pi_usb.sh USERNAME --clock`
+sets it again, or fit the official RTC battery. A VPN on the Mac can block the connection. If the Pi
+restarts by itself, the Mac's USB port gives too little power for it.
+
+**The USB cable is for testing at a desk only. Never fire a real igniter this way:** it keeps you
+within cable length of the stand.
+
 ### Stand: Raspberry Pi + LabJack T7
 1. Raspberry Pi OS Bookworm or later (Python 3.11+). LabJack has drivers for every Pi, but
    a Pi 1 / Zero gets a much older one (LJM 1.17); a Pi 3 or newer is preferable, with the

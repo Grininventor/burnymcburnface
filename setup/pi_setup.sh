@@ -1,9 +1,12 @@
 #!/bin/bash
 # Sets up a Raspberry Pi (1, 2, 3 or newer) as the T7 stand computer.
 #   bash setup/pi_setup.sh              # add --screen for the HDMI status screen,
-#                                       # --weather for a BME280 on the I2C pins
+#                                       # --weather for a BME280 on the I2C pins,
+#                                       # --stand to start the stand program at every boot,
+#                                       # --sim the same, but simulated (no T7 needed)
 # Installs Python packages with apt, and LabJack's LJM driver (downloaded from
 # files.labjack.com) if it is missing. Asks for your password (sudo).
+# With the files of setup/fetch_offline.py in setup/offline, it needs no internet.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,11 +16,31 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
   exit 1
 fi
 
-# numpy from apt: building it with pip takes hours on an old Pi
-sudo apt-get update
-sudo apt-get install -y python3-venv python3-numpy python3-serial libusb-1.0-0 unzip curl
+offline="$PWD/setup/offline"; pip_from=()
+if [ -d "$offline/debs" ]; then
+  . /etc/os-release
+  if [ "$(dpkg --print-architecture)" != arm64 ] || [ "${VERSION_CODENAME:-}" != trixie ]; then
+    echo "setup/offline is for the 64-bit Raspberry Pi OS 'Trixie'. Remove it to use the internet."
+    exit 1
+  fi
+  new=()
+  for f in "$offline"/debs/*.deb; do      # not what is installed already, or newer
+    have=$(dpkg-query -W -f '${Version}' "$(dpkg-deb -f "$f" Package)" 2>/dev/null || true)
+    if [ -z "$have" ] || dpkg --compare-versions "$have" lt "$(dpkg-deb -f "$f" Version)"; then
+      new+=("$f")
+    fi
+  done
+  if [ ${#new[@]} -gt 0 ]; then
+    sudo apt-get install -y --no-install-recommends "${new[@]}"
+  fi
+  pip_from=(--no-index --find-links "$offline/wheels")
+else
+  # numpy from apt: building it with pip takes hours on an old Pi
+  sudo apt-get update
+  sudo apt-get install -y python3-venv python3-numpy python3-serial libusb-1.0-0 unzip curl
+fi
 [ -d .venv ] || python3 -m venv --system-site-packages .venv
-.venv/bin/pip install -r requirements-stand-t7.txt
+.venv/bin/pip install "${pip_from[@]}" -r requirements-stand-t7.txt
 
 if ! ldconfig -p | grep -q libLabJackM; then
   base=https://files.labjack.com/installers/LJM/Linux
@@ -33,8 +56,12 @@ if ! ldconfig -p | grep -q libLabJackM; then
     *) echo "No LJM installer known for this system. See https://support.labjack.com"; exit 1 ;;
   esac
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  echo "Downloading $url"
-  curl -fL "$url" -o "$tmp/ljm"
+  if [ -f "$offline/ljm.zip" ]; then
+    cp "$offline/ljm.zip" "$tmp/ljm"
+  else
+    echo "Downloading $url"
+    curl -fL "$url" -o "$tmp/ljm"
+  fi
   case "$url" in *.zip) unzip -q "$tmp/ljm" -d "$tmp/x" ;;
                  *) mkdir "$tmp/x"; tar -xzf "$tmp/ljm" -C "$tmp/x" ;; esac
   run=$(find "$tmp/x" -name '*.run' | head -1)
@@ -53,12 +80,24 @@ if [[ " $* " == *" --weather "* ]]; then
   echo "I2C is on. Restart the Pi before using the BME280."
 fi
 if [[ " $* " == *" --screen "* ]]; then
-  sudo apt-get install -y python3-pygame libegl1 libgles2 libgl1-mesa-dri
+  [ -d "$offline/debs" ] ||
+    sudo apt-get install -y python3-pygame libegl1 libgles2 libgl1-mesa-dri
   sed -e "s|^User=.*|User=$USER|" -e "s|/home/pi/DAQ|$PWD|g" docs/staticfire-screen.service \
     | sudo tee /etc/systemd/system/staticfire-screen.service >/dev/null
   sudo systemctl daemon-reload
-  sudo systemctl enable --now staticfire-screen
+  sudo systemctl enable staticfire-screen
+  sudo systemctl restart staticfire-screen
   echo "Status screen installed. Its log: journalctl -u staticfire-screen -f"
+fi
+if [[ " $* " == *" --stand "* || " $* " == *" --sim "* ]]; then
+  sim=""; [[ " $* " == *" --sim "* ]] && sim=" --sim"
+  sed -e "s|^User=.*|User=$USER|" -e "s|/home/pi/DAQ|$PWD|g" -e "/^ExecStart=/s|\$|$sim|" \
+    docs/staticfire-stand.service | sudo tee /etc/systemd/system/staticfire-stand.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable staticfire-stand
+  sudo systemctl restart staticfire-stand
+  echo "Stand program installed${sim:+ (SIMULATOR)}. Its log: journalctl -u staticfire-stand -f"
+  [ -z "$sim" ] || exit 0
 fi
 
 echo

@@ -14,3 +14,7 @@ runs_station/
 config.toml
 
 .DS_Store
+
+# Files for a Pi without internet (setup/fetch_offline.py)
+setup/offline/
+config.usb.toml
