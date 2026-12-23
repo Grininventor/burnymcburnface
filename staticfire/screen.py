@@ -42,8 +42,7 @@ def view(st: dict | None, chans: list[dict]) -> dict:
                 "tiles": [], "values": [], "wx": None, "gps": ""}
     state, ext = st["state"], st.get("mode") == "external"
     title, color = state, STATE_COLORS.get(state, IDLE)
-    sub = {"SAFE": "Remove the arm key before approaching",
-           "FIRING": "Stay clear", "POSTFIRE": "Stay clear: recording after ignition"}.get(state, "")
+    sub = {"FIRING": "Stay clear", "POSTFIRE": "Stay clear: recording after ignition"}.get(state, "")
     if state == "SAFE" and ext:
         sub = "Recording only: the firing system is separate"
     if state == "COUNTDOWN":
@@ -56,7 +55,7 @@ def view(st: dict | None, chans: list[dict]) -> dict:
     if st.get("ign") and state != "FIRING":        # should never happen
         title, color, sub = "FIRE LINE ON", BAD, "Stay clear"
     if st.get("sim"):
-        sub = "SIMULATOR   " + sub
+        sub = ("SIMULATOR   " + sub).strip()
 
     cont = st.get("cont")
     quiet = st.get("link_s")

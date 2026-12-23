@@ -1168,7 +1168,7 @@ class FiringPage(QtWidgets.QWidget):
         elif state == "SAFE" and ago is not None:     # the motor may be burning, or hang
             big = "FIRED"
             sub = (f"The igniter was on {ago // 60}:{ago % 60:02d} ago.\n"
-                   "Wait before you approach, and remove the arm key first.")
+                   "Wait before you approach.")
         elif state == "SAFE":
             sub = "Check that the range is clear, then press ARM."
         elif state == "ARMED":
@@ -1189,8 +1189,7 @@ class FiringPage(QtWidgets.QWidget):
             sub = "Waiting for the stand. If it was armed, it disarms by itself."
         if self.purpose == "launch" and state == "SAFE" and big == "FIRED":
             big = f"T+ {ago // 60}:{ago % 60:02d}"
-            sub = ("The igniter is off. If it did not lift off, wait before you approach, and "
-                   "remove the arm key first.")
+            sub = "The igniter is off. If it did not lift off, wait before you approach."
         set_text(self.big_note, "Ignition only: no test data is recorded." + (
             " The weather is saved when it fires." if self.cl.weather else ""))
         if state == "SAFE":
