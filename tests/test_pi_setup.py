@@ -60,6 +60,22 @@ def test_prepare_card(tmp_path):
     assert r.returncode == 1 and text == "#cloud-config\n"
 
 
+def test_fix_usb(tmp_path):
+    line = "console=tty1 root=PARTUUID=ab-02 rootwait ds=nocloud;i=x"
+    (tmp_path / "cmdline.txt").write_text(line + "\n")
+    (tmp_path / "config.txt").write_text("[all]\n")
+    fix = ["bash", ROOT / "setup" / "fix_usb.sh", tmp_path]
+    assert subprocess.run(fix).returncode == 1                          # never started yet
+    (tmp_path / "config.txt").write_text("[all]\ndtoverlay=dwc2,dr_mode=peripheral\n")
+    for _ in range(2):
+        subprocess.run(fix, check=True)
+        text = (tmp_path / "cmdline.txt").read_text()
+        assert text.startswith(line + " systemd.run=/boot/firmware/usb_ncm.sh ")
+        assert text.count("systemd.run=") == 1 and text.count("\n") == 1
+    for f in ("fix_usb.sh", "pi_usb_ncm.sh"):
+        subprocess.run(["bash", "-n", ROOT / "setup" / f], check=True)
+
+
 def test_usb_config_links_station_and_stand(tmp_path, monkeypatch):
     from staticfire.config import load_config
     from staticfire.stand import StandNode

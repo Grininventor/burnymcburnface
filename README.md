@@ -547,6 +547,10 @@ That cable is also the link between station and stand until you have radios.
    `bash setup/prepare_card.sh`. It makes the USB-C socket a network connection. Eject the card.
 4. Put it in the Pi and connect the Pi's USB-C socket to the Mac with a cable that carries data.
    The first start takes a few minutes. The Pi's address is always `10.12.194.1`.
+   **On macOS 27 the Pi shows up but can't be reached** ([known problem](https://github.com/raspberrypi/rpi-usb-gadget/issues/27)):
+   turn it off with its power button, put the card back in the Mac, run `bash setup/fix_usb.sh`, and
+   put it in the Pi again. It restarts once by itself and then shows up as "Burny USB". If it still
+   can't be reached, the card has the reason in `usb_setup.txt` and `usb_report.txt`.
 5. `ssh-copy-id USERNAME@10.12.194.1`, so that you type the password only once.
 6. `bash setup/pi_usb.sh USERNAME` sets the Pi's clock, copies the program, installs everything,
    and starts the stand **simulator** and the status screen at every boot. With `--t7` it uses the
