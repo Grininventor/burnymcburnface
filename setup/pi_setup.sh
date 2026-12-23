@@ -31,7 +31,12 @@ if [ -d "$offline/debs" ]; then
     fi
   done
   if [ ${#new[@]} -gt 0 ]; then
-    sudo apt-get install -y --no-install-recommends "${new[@]}"
+    # no package lists: apt would download a package it knows from there, not take ours
+    empty=$(mktemp -d); mkdir "$empty/partial"
+    sudo apt-get install -y --no-install-recommends -o Dir::State::lists="$empty" \
+      -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null \
+      -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= "${new[@]}"
+    sudo rm -rf "$empty"
   fi
   pip_from=(--no-index --find-links "$offline/wheels")
 else
