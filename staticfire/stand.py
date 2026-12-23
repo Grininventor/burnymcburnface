@@ -52,7 +52,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import protocol as P
+from . import protocol as P, t7clock
 from .config import MAX_POST_BURN_S, apply_sensor, load_config
 from .arming import make_arming
 from .buzzer import BuzzerDriver
@@ -561,6 +561,32 @@ class StandNode:
                 del self.handled_cmds[k]
         return ack
 
+    def _set_clock(self, utc: float) -> dict:
+        """This computer's clock, and that of a T7-Pro, from the station's (or the GPS)."""
+        source = "station"
+        if self.weather:
+            s = self.weather.snapshot()
+            if s.get("clock") == "GPS":
+                utc, source = s["utc"], "GPS"
+        if not t7clock.OLDEST < utc < t7clock.NEWEST:
+            return {"ok": False, "msg": "that time can't be right"}
+        off = utc - time.time()
+        if abs(off) > 2:
+            try:
+                t7clock.set_computer(utc)
+            except (OSError, AttributeError) as e:      # e.g. a laptop: it keeps its own time
+                return {"ok": False, "msg": f"the stand may not change its clock ({e})"}
+            log.info("clock moved by %+.0f s, to the %s's", off, source)
+        dev = getattr(self.daq, "dev", None)
+        if dev is not None:
+            def work():
+                try:
+                    t7clock.set_clock(dev)
+                except Exception as e:                  # a plain T7 has no clock
+                    log.info("T7 clock: %s", e)
+            threading.Thread(target=work, daemon=True).start()
+        return {"ok": True, "msg": f"stand set to the {source}'s time"}
+
     def _do_cmd(self, cmd: str, m: dict) -> dict:
         s = self.cfg["safety"]
         with self.lock:
@@ -745,6 +771,11 @@ class StandNode:
                     return {"ok": True, "msg": "was not recording"}
                 self.last_run = name
                 return {"ok": True, "msg": f"saved {name}", "run": name}
+
+            if cmd == "set_clock":
+                if self.state != SAFE or self.rec.active:
+                    return {"ok": False, "msg": "set the clock only when SAFE and not recording"}
+                return self._set_clock(float(m["utc"]))
 
             if cmd == "set_sensors":
                 if self.state != SAFE or self.rec.active:

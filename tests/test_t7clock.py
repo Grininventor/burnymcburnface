@@ -35,19 +35,66 @@ def test_set_writes_the_time_and_plain_compare_writes_nothing(fake_ljm, computer
     assert name == "RTC_SET_TIME_S" and abs(t - time.time()) < 1.5
 
 
-def test_station_says_once_that_the_clock_is_wrong():
+class Page:
+    """The parts of the station page that check_clock uses."""
+
+    def __init__(self):
+        self.clock_said, self.clock_tries, self._pending, self.said, self.cmds = False, 0, {}, [], []
+
+    def say(self, text, problem=False):
+        self.said.append((text, problem))
+
+    def run_cmd(self, tag, fn):
+        self.cmds.append(tag)
+
+
+def test_station_sets_the_clock_and_warns_if_it_cannot():
     from staticfire.station import FiringPage
-
-    class Page:
-        clock_said = False
-        said: list = []
-
-        def say(self, text, problem=False):
-            self.said.append((text, problem))
     p = Page()
-    FiringPage.check_clock(p, time.time() - 20)
-    assert not p.said
-    for _ in range(2):
-        FiringPage.check_clock(p, time.time() - 3 * 86400)
+
+    def status(off, **kw):
+        FiringPage.check_clock(p, {"utc": time.time() + off, "state": "SAFE", "rec": "", **kw})
+    status(-1)
+    status(-9000, state="ARMED")
+    status(-9000, rec="run_x")
+    assert not p.cmds                                    # right, or not a good moment
+    for _ in range(5):
+        status(-3 * 86400)
+    assert p.cmds == ["set_clock"] * 3                   # then it gives up and says so, once
     (text, problem), = p.said
     assert "3 days behind" in text and problem
+
+
+def test_stand_takes_the_stations_time(tmp_path, computer, monkeypatch):
+    from test_direct import start_node
+    cfg, node, th, ev = start_node(tmp_path)
+    ids = iter(range(100))
+
+    def cmd(name, **kw):
+        return node.handle_cmd({"id": next(ids), "cmd": name, **kw})
+    try:
+        node.weather = None
+        t = time.time() + 86400
+        assert cmd("set_clock", utc=t)["ok"] and computer == [t]
+        assert cmd("set_clock", utc=time.time())["ok"] and len(computer) == 1    # already right
+        assert not cmd("set_clock", utc=5.0)["ok"]
+
+        class Gps:
+            def snapshot(self):
+                return {"clock": "GPS", "utc": t + 7}
+
+            def gps_problem(self):
+                return ""
+        node.weather = Gps()
+        assert "GPS" in cmd("set_clock", utc=t)["msg"] and computer[-1] == t + 7
+        node.weather = None
+
+        def refuse(t):
+            raise PermissionError("not allowed")
+        monkeypatch.setattr(t7clock, "set_computer", refuse)
+        assert not cmd("set_clock", utc=t)["ok"]
+        assert cmd("arm", meta={})["ok"]
+        assert "SAFE" in cmd("set_clock", utc=t)["msg"] and len(computer) == 2    # not while armed
+    finally:
+        node.running = False
+        th.join(5)

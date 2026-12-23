@@ -232,7 +232,7 @@ class FiringPage(QtWidgets.QWidget):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
         self.log.setFixedHeight(96)
-        self.clock_said = False
+        self.clock_said, self.clock_tries = False, 0
         self.log_title = caption("Event log")
         bottom.addWidget(self.log_title)
         bottom.addWidget(self.log)
@@ -752,7 +752,7 @@ class FiringPage(QtWidgets.QWidget):
         if tag.startswith("download"):
             self.downloading = False
         if err is not None:
-            self.say(f"{tag} FAILED: {err}", True)
+            self.say(f"{tag} FAILED: {err}", tag != "set_clock")
             if tag in ("arm", "fire"):
                 QtWidgets.QMessageBox.critical(self, tag.upper(), str(err))
             return
@@ -771,10 +771,17 @@ class FiringPage(QtWidgets.QWidget):
                 self.reset_peaks()
             self.say(f"{tag}: {val.get('msg', 'ok') if isinstance(val, dict) else 'ok'}")
 
-    def check_clock(self, utc: float) -> None:
-        """The stand names the recordings after its own clock. Said once per connection."""
-        off = utc - time.time()
-        if abs(off) > 60 and not self.clock_said:
+    def check_clock(self, st: dict) -> None:
+        """The stand names the recordings after its own clock, and a Raspberry Pi forgets the
+        time without power: give it ours. If it can't be set, say so once."""
+        off = st["utc"] - time.time()
+        if abs(off) <= 2 or self._pending.get("set_clock"):
+            return
+        if self.clock_tries < 3:
+            if st.get("state") == "SAFE" and not st.get("rec"):
+                self.clock_tries += 1
+                self.run_cmd("set_clock", lambda: self.cl.command("set_clock", utc=time.time()))
+        elif abs(off) > 60 and not self.clock_said:
             self.clock_said = True
             for unit, n in (("days", 86400), ("hours", 3600), ("minutes", 60)):
                 if abs(off) >= 2 * n or n == 60:
@@ -784,7 +791,7 @@ class FiringPage(QtWidgets.QWidget):
 
     def on_status(self, st: dict):
         if "utc" in st:
-            self.check_clock(st["utc"])
+            self.check_clock(st)
         prev, self.state = self.state, st.get("state", "?")
         if self.state != "SAFE":
             self.main.stand_busy()
