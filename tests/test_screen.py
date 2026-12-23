@@ -47,7 +47,7 @@ def test_radio_and_hottest_thermocouple():
     assert [x[0] for x in v["values"]] == ["thrust", "pressure"]
 
 
-def test_gps_position_under_the_weather():
+def test_gps_position_with_the_weather():
     def gps(wx):
         return screen.view(status(wx=wx), CHANS)["gps"]
     at = {"lat": 28.5721, "lon": -80.648}

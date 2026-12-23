@@ -88,7 +88,7 @@ def view(st: dict | None, chans: list[dict]) -> dict:
 
 
 def gps_text(wx: dict | None) -> str:
-    """Where the stand is, for the line under the weather."""
+    """Where the stand is, for the last line of the weather box."""
     if wx is None:
         return ""
     if "lat" not in wx:
@@ -160,7 +160,7 @@ class Screen:
         self.text(v, 42, WHITE, center=(cx, cy - 4))
         self.text(unit, 20, GREY, center=(cx, cy + 19))
 
-    def weather(self, w, x, width):
+    def weather(self, w, x, width, gps):
         self.card(x, width)
         self.compass(x + 78, 369, 50, w)
         left, room = x + 158, width - 166
@@ -178,8 +178,11 @@ class Screen:
             lines.append((" ".join(weather.pressure_value(w["pressure_hpa"])), 32, GREY))
         if w.get("missing"):
             lines = lines[:3] + [("Fault: " + w["missing"], 26, AMBER)]
+        lines.append((gps, 28, WHITE if w.get("lat") is not None and not w.get("gps") else AMBER))
+        step = min(34, 112 // (len(lines) - 1))      # five lines when every sensor is there
         for i, (s, size, col) in enumerate(lines):
-            self.text(s, size, col, left=(left, 318 + 34 * i), max_w=room)
+            self.text(s, min(size, step + 6) if i else size, col, left=(left, 315 + step * i),
+                      max_w=room)
 
     def values(self, vals, x, width, cols):
         self.card(x, width)
@@ -204,12 +207,11 @@ class Screen:
             self.text(name, 26, WHITE, center=(x + 95, 223))
             self.text(val, 46, WHITE, center=(x + 95, 261), max_w=178)
         if v["wx"] is not None:
-            self.weather(v["wx"], 8, 440 if v["values"] else W - 16)
+            self.weather(v["wx"], 8, 440 if v["values"] else W - 16, v["gps"])
             if v["values"]:
                 self.values(v["values"], 456, 336, 1 if len(v["values"]) == 1 else 2)
         elif v["values"]:
             self.values(v["values"], 8, W - 16, len(v["values"]))
-        footer = "    ".join(x for x in (v["gps"], footer) if x)
         self.text(footer, 28, AMBER if low_disk else GREY, left=(12, 461), max_w=660)
         for i in range(4):                      # moving dots: the screen is alive
             pg.draw.circle(img, WHITE if i == beat % 4 else IDLE, (700 + i * 26, 461), 9)

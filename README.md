@@ -612,9 +612,8 @@ bash setup/pi_setup.sh --screen
 It then starts at every boot and shows:
 - the state (SAFE, ARMED, FIRING, …), or the countdown while one is running
 - radio link (and for how long it has been lost), igniter continuity, sensors, recording
-- weather: wind speed, direction and gust, temperature, humidity, air pressure
-- thrust, pressure and the hottest thermocouple
-- the GPS position of the stand, the time and the free disk space
+- weather: wind speed, direction and gust, temperature, humidity, air pressure, GPS position
+- thrust, pressure and the hottest thermocouple, the time and free disk space
 
 If there is no picture, add `video=HDMI-A-1:800x480@60` to the end of the line in
 `/boot/firmware/cmdline.txt`. The `hdmi_…` lines that display makers give for `config.txt` are
