@@ -100,7 +100,10 @@ QSplitter::handle { background:transparent; }
 #nav QPushButton:hover { background:%(nav_hover)s; }
 #nav QPushButton:checked { background:%(nav_on)s; color:white; font-weight:bold;
                    border-left:3px solid %(accent)s; }
-#nav QPushButton:disabled { color:#5a6b8c; }
+#nav QPushButton#navsmall { color:#9aa8c1; font-size:13px; padding:6px 10px; }
+#nav QPushButton#navsmall:hover { color:white; }
+#nav QPushButton:disabled, #nav QPushButton#navsmall:disabled { color:#5a6b8c; }
+#navline { background:#313f58; border:none; }
 #card { background:%(card)s; border:1px solid %(line)s; border-radius:12px; text-align:left; }
 #card:hover, #card:focus { border:2px solid %(accent)s; background:%(card)s; }
 #card QLabel { background:transparent; }
@@ -132,6 +135,8 @@ _P = {   # 24 x 24, drawn with lines
                  "M4 17 H7 M17 7 H20 M17 12 H20 M17 17 H20",
     "settings": "M4 7 H13 M17 7 H20 M15 5 V9 M4 12 H7 M11 12 H20 M9 10 V14 "
                 "M4 17 H14 M18 17 H20 M16 15 V19",
+    "swap": "M4 8.5 H19 M15.5 5 L19 8.5 L15.5 12 M20 15.5 H5 M8.5 12 L5 15.5 L8.5 19",
+    "unlink": "M12 4 V11 M7.8 6.5 A7.5 7.5 0 1 0 16.2 6.5",
 }
 
 

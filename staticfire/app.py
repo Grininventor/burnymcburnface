@@ -282,17 +282,32 @@ class MainWindow(QtWidgets.QMainWindow):
             b.clicked.connect(lambda _, k=key: self.go(k))
             nl.addWidget(b)
             self.nav[key] = b
-        nl.addSpacing(8)
-        self.link_lbl = label("", "", True)
-        nl.addWidget(self.link_lbl)
+        nl.addSpacing(6)
+        line = QtWidgets.QFrame()
+        line.setObjectName("navline")
+        line.setFixedHeight(1)
+        nl.addWidget(line)
+        nl.addSpacing(6)
+        link = QtWidgets.QHBoxLayout()       # lined up with the icons and texts of the menu
+        link.setContentsMargins(16, 0, 0, 0)
+        link.setSpacing(20)
+        self.link_dot = QtWidgets.QLabel()
+        self.link_dot.setFixedSize(10, 10)
+        link.addWidget(self.link_dot)
+        self.link_lbl = label("", "")
+        link.addWidget(self.link_lbl, 1)
+        nl.addLayout(link)
+        nl.addSpacing(2)
         self.b_change = QtWidgets.QPushButton("  Change DAQ")
-        self.b_change.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.b_change.clicked.connect(lambda: self.go("daq"))
-        nl.addWidget(self.b_change)
         self.b_disconnect = QtWidgets.QPushButton("  Disconnect")
-        self.b_disconnect.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.b_disconnect.clicked.connect(lambda: (self.disconnect_stand(), self.update_nav()))
-        nl.addWidget(self.b_disconnect)
+        for b, pic in ((self.b_change, "swap"), (self.b_disconnect, "unlink")):
+            b.setObjectName("navsmall")
+            b.setIcon(theme.icon(pic, "#9aa8c1"))
+            b.setIconSize(QtCore.QSize(22, 22))
+            b.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            nl.addWidget(b)
         lay.addWidget(nav)
 
         self.stack = QtWidgets.QStackedWidget()
@@ -442,15 +457,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.b_change.setEnabled(not locked)
         self.b_disconnect.setVisible(bool(self.kind))
         self.b_disconnect.setEnabled(not locked)
+        what = "T7" if self.kind == "daq" else "Radio"
         if not self.kind:
-            text = "Not connected"
+            dot, text = "#5a6b8c", "Not connected"
+        elif self.client.link_ok:
+            state = self.stand_state()
+            colour = "#9aa8c1" if state == "SAFE" else "#ffb454"
+            dot, text = "#4cc97e", (f"<span style='color:#dfe7f7'>{what} OK</span><br>"
+                                    f"<span style='color:{colour}'>{state}</span>")
         else:
-            what = "T7" if self.kind == "daq" else "Radio"
-            text = (f"{what}: <b style='color:#4cc97e'>OK</b><br>{self.stand_state()}"
-                    if self.client.link_ok else
-                    f"{what}: <b style='color:#ff7466'>NO LINK</b>")
+            dot, text = "#ff7466", f"<b style='color:#ff7466'>{what}: no link</b>"
         if self.link_lbl.text() != text:
             self.link_lbl.setText(text)
+            self.link_dot.setStyleSheet(f"background:{dot}; border-radius:5px;")
 
     def escape(self) -> None:
         # elsewhere only while something could fire: Esc must not end a mere recording
