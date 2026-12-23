@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run on the Mac, after Raspberry Pi Imager has written the card and BEFORE its first start in
-# the Pi: turns on "USB gadget mode", so that a USB cable to the Pi is a network connection.
+# the Pi: turns on "USB gadget mode", so that a USB cable to the Pi is a network connection, and SSH.
 #   bash setup/prepare_card.sh
 set -euo pipefail
 card="${1:-/Volumes/bootfs}"
@@ -27,6 +27,8 @@ else
   fi
   echo "USB gadget mode is on."
 fi
-grep -Eq '^ssh_pwauth: *true|ssh_authorized_keys|ssh_import_id' "$f" ||
-  echo "WARNING: SSH does not look switched on. Turn it on in Raspberry Pi Imager and write the card again."
+# SSH, in case it was not chosen in the Imager. Raspberry Pi OS starts it if it finds a file "ssh".
+grep -Eq '^ssh_pwauth:|ssh_authorized_keys|ssh_import_id' "$f" || printf '\nssh_pwauth: true\n' >> "$f"
+touch "$card/ssh"
+echo "SSH is on."
 echo "Eject the card, put it in the Pi, and connect the Pi's USB-C socket to this Mac."

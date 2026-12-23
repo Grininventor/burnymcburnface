@@ -45,12 +45,17 @@ def card(tmp_path, text):
 def test_prepare_card(tmp_path):
     base = "#cloud-config\nhostname: burny\nuser:\n  name: me\nssh_pwauth: true\n"
     r, text = card(tmp_path, base)
-    assert r.returncode == 0 and "WARNING" not in r.stdout
+    assert r.returncode == 0 and (tmp_path / "ssh").exists()
     assert text == base + "\nrpi:\n  enable_usb_gadget: true\n"
     r, again = card(tmp_path, text)
     assert again == text and "already on" in r.stdout
     _, text = card(tmp_path, base + "rpi:\n  interfaces:\n    i2c: true\n")
     assert text == base + "rpi:\n  enable_usb_gadget: true\n  interfaces:\n    i2c: true\n"
+    _, text = card(tmp_path, base.replace("ssh_pwauth: true\n", ""))      # SSH not chosen
+    assert text.endswith("enable_usb_gadget: true\n\nssh_pwauth: true\n")
+    assert card(tmp_path, text)[1] == text
+    keys = base.replace("ssh_pwauth: true", "ssh_pwauth: false")         # keys only: stays so
+    assert "ssh_pwauth: true" not in card(tmp_path, keys)[1]
     r, text = card(tmp_path, "#cloud-config\n")                 # no user set in the Imager
     assert r.returncode == 1 and text == "#cloud-config\n"
 
