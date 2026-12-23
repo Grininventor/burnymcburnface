@@ -21,6 +21,9 @@ def env(tmp_path, monkeypatch):
     from test_system import free_port
     qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(prefs, "user_dir", lambda kind: tmp_path / kind)
+    t7 = tmp_path / "config.t7.toml"         # recordings go next to it, not into the project
+    t7.write_text((ROOT / "config.t7.example.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr("staticfire.direct.direct_config_path", lambda path: str(t7))
     monkeypatch.setattr(speech, "render", lambda *a, **k: {})
     boxes = []
 

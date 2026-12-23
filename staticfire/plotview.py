@@ -234,11 +234,6 @@ class PlotView(QtWidgets.QWidget):
     def col(self, color) -> str:
         return color[1 if self.black else 0]
 
-    def draw_with(self, fn) -> None:
-        """fn() makes the panels. Kept, so a change of colours or units can redraw."""
-        self._draw = fn
-        self.redraw()
-
     def redraw(self, keep_view: bool = False) -> None:
         old = [(p.p.viewRange(), p.right.viewRange()[1] if p.right is not None else None)
                for p in self.panels] if keep_view else []
