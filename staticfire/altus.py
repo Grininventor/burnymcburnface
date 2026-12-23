@@ -72,9 +72,11 @@ def decode(p: bytes) -> dict:
         d.update(battery=_adc(at("h", 6)[0], 5.6, 10),
                  apogee_v=_adc(sense[4] << 4, 100, lo), main_v=_adc(sense[5] << 4, 100, lo))
         motion(26)
-    elif kind == 0x11:                                   # TeleMini 3: its voltages aren't documented
+    elif kind == 0x11:                                   # TeleMini 3
         d["state"] = p[5]
         d["temp_c"] = at("h", 16)[0] / 100
+        batt, a, m = at("hhh", 6)
+        d.update(battery=_adc(batt, 5.6, 10), apogee_v=_adc(a, 100, 27), main_v=_adc(m, 100, 27))
         motion(18)
     elif kind == 0x04:
         d.update(flight=at("H", 6)[0], main_deploy=at("H", 12)[0], callsign=_text(p[16:24]),

@@ -48,9 +48,10 @@ def test_every_kind_of_altimeter():
     d = A.parse_line(A.make_line(1, 0, 0x09, mega))
     assert (d["state"], d["accel"], d["speed"], d["height"]) == (5, -10, 100, 3000)
     assert d["battery"] == pytest.approx(4.02, abs=.01) and d["apogee_v"] == pytest.approx(4.0, abs=.01)
-    mini = struct.pack("<Bhhhihhhh", 6, 0, 0, 0, 0, 2000, 0, -320, 500)
+    mini = struct.pack("<Bhhhihhhh", 6, 3200, 1056, 0, 0, 2000, 0, -320, 500)
     d = A.parse_line(A.make_line(1, 0, 0x11, mini))
-    assert (d["state"], d["speed"], d["height"], d["temp_c"]) == (6, -20, 500, 20) and "battery" not in d
+    assert (d["state"], d["speed"], d["height"], d["temp_c"]) == (6, -20, 500, 20)
+    assert (d["battery"], d["apogee_v"], d["main_v"]) == (4.02, 4.0, 0)
     assert set(A.parse_line(A.make_line(1, 0, 0x06, b""))) == {"serial", "tick", "type", "rssi"}
 
 

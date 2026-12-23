@@ -5,6 +5,7 @@
                connected to this computer ("local")
     Ignition   fire anything over the radio, no test data is recorded
     Launch     the same with the weather and location of the pad around it
+    Altimeter  an Altus Metrum flight computer on USB or by radio (its own connection)
     Weather    wind, air and GPS at the stand, live
     Analysis, Settings
 
@@ -25,6 +26,7 @@ from .config import DEFAULTS, load_config
 from .station import AnalysisTab, Bridge, FiringPage
 from .station_client import StationClient
 from .testinfo import UnitSpin
+from .altimeter_page import AltimeterPage
 from .altus import Telemetry
 from .flight_view import RocketSettings, load_settings as rocket_settings
 from .voice import Voice, VoiceDialog
@@ -34,7 +36,7 @@ from .weather_page import WeatherPage
 log = logging.getLogger("app")
 
 PAGES = [("home", "Home"), ("launch", "Launch"), ("daq", "DAQ"), ("ignition", "Ignition"),
-         ("analysis", "Analysis"), ("weather", "Weather"), ("settings", "Settings")]
+         ("altimeter", "Altimeter"), ("analysis", "Analysis"), ("weather", "Weather"), ("settings", "Settings")]
 DAQ_PAGES = {"station": "Remote DAQ", "local": "Local DAQ"}      # chosen on the DAQ page
 FIRING_PAGES = (*DAQ_PAGES, "ignition", "launch")
 CARDS = [
@@ -44,6 +46,8 @@ CARDS = [
                    "from a T7 on this computer."),
     ("ignition", "Ignition", "Fire motors, launches, fireworks and more over the radio. No "
                              "test data is recorded."),
+    ("altimeter", "Altimeter", "Altus Metrum flight computers: settings, pyro channels, igniter "
+                               "test and flight downloads."),
     ("analysis", "Analysis", "Open a recorded test: impulse, Isp, burn rate, reports."),
     ("weather", "Weather", "Wind, temperature, pressure and GPS position at the stand."),
     ("settings", "Settings", "Units, colours, voice and files."),
@@ -298,7 +302,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.analysis = AnalysisTab(self.cfg)
         self.settings_page = SettingsPage(self)
         self.weather_page = WeatherPage()
-        for w in (self.home, self.daq_page, self.analysis, self.settings_page, self.weather_page):
+        self.altimeter = AltimeterPage(self)
+        for w in (self.home, self.daq_page, self.analysis, self.settings_page, self.weather_page,
+                  self.altimeter):
             self.stack.addWidget(w)
         self.page = ""
         self.show_page("home")
@@ -389,6 +395,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.page = key
         self.stack.setCurrentWidget({"home": self.home, "daq": self.daq_page,
                                      "analysis": self.analysis,
+                                     "altimeter": self.altimeter,
                                      "settings": self.settings_page,
                                      "weather": self.weather_page}.get(key, self.fire))
         self.stack.setFocus()                # not on the first button or card
@@ -541,6 +548,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ev.ignore()
             return
         self.timer.stop()
+        self.altimeter.close_all()
         self.altus.stop()
         ev.accept()
 
@@ -561,6 +569,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.fire is not None:
                 self.fire.units_changed()
             self.analysis.units_changed()
+            self.altimeter.look_changed()
         elif key == "theme":
             self.recolor()
         elif key == "live" and self.fire is not None:
@@ -570,6 +579,7 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.apply(self.app, self.settings["theme"])
         for card in self.home.cards + self.daq_page.cards:
             card.recolor()
+        self.altimeter.look_changed()
         self.show_config_info()
 
     def system_colours_changed(self, *_) -> None:

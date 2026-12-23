@@ -331,8 +331,8 @@ class RocketSettings(QtWidgets.QWidget):
         f.addRow("Frequency", self.mhz)
         f.addRow("Data rate", self.rate)
         f.addRow("Receiver port", self.port)
-        info = QtWidgets.QLabel("Use the same frequency and data rate as the altimeter. The app "
-                                "only listens: it can't change or fire anything on the rocket.")
+        info = QtWidgets.QLabel("Use the same frequency and data rate as the altimeter. To "
+                                "change the altimeter itself, use the Altimeter page.")
         info.setObjectName("muted")
         info.setWordWrap(True)
         f.addRow(info)
@@ -345,8 +345,28 @@ class RocketSettings(QtWidgets.QWidget):
                "port": self.port.text().strip()}
         if new == self.tele.settings or not math.isfinite(new["mhz"]):
             return
-        self.tele.set(**new)
-        try:
-            prefs.save("altus", new)
-        except OSError:
-            pass
+        store(self.tele, new)
+
+    def showEvent(self, ev) -> None:
+        """The Altimeter page can change them too."""
+        s = dict(self.tele.settings)
+        for w in (self.mhz, self.rate, self.port):
+            w.blockSignals(True)
+        self.mhz.setValue(s["mhz"])
+        self.rate.setCurrentIndex(self.rate.findData(s["rate"]))
+        self.port.setText(s["port"])
+        for w in (self.mhz, self.rate, self.port):
+            w.blockSignals(False)
+        super().showEvent(ev)
+
+
+def store(tele: altus.Telemetry, new: dict) -> None:
+    tele.set(**new)
+    try:
+        prefs.save("altus", new)
+    except OSError:
+        pass
+
+
+def save_settings(tele: altus.Telemetry, mhz: float, rate: int) -> None:
+    store(tele, {**tele.settings, "mhz": round(mhz, 3), "rate": rate})

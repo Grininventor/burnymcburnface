@@ -39,6 +39,7 @@ and Cf for each run.
 | **Launch** | launch control: ignition, wind, weather, GPS position and map on one page, then the rocket's telemetry in flight. No test data is recorded |
 | **DAQ** | records a test. Choose **Remote DAQ** (the stand records and fires, over the radio) or **Local DAQ** (a T7 connected to this computer; no radio, no firing) |
 | **Ignition** | fires motors, launches, fireworks and more over the radio, **no test data is recorded** |
+| **Altimeter** | set up an Altus Metrum flight computer, test its igniters, download its flights |
 | **Analysis** | results, graphs and reports of recorded tests |
 | **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
 | **Settings** | metric / imperial, light / dark, live graph colour, voice, start page, offline maps |
@@ -571,11 +572,35 @@ TeleMetrum, TeleMega and TeleMini altimeters. Set the altimeter's frequency and 
 Each flight is saved in the station's data folder as `flight_<date>_<time>_<serial>.telem` (the
 received lines, as AltosUI writes them) and `.csv` (the values).
 
-The app only listens. It can't configure the altimeter or fire its igniters: use AltosUI for
-that. TeleMini 3 sends no voltages the app can read. The reader (`staticfire/altus.py`) was written
-from the [published packet format](https://altusmetrum.org/AltOS/doc/telemetry.html) and contains no
-AltOS code. It decodes the example packet of that document, but was **not yet tried with a real
-TeleDongle**: check it against AltosUI before relying on it.
+The Launch page only listens. To set up the altimeter itself, use the Altimeter page. The
+decoder was written from the [published packet format](https://altusmetrum.org/AltOS/doc/telemetry.html)
+and contains no AltOS code. **It has not been tried with a real TeleDongle**: check it against
+AltosUI before relying on it.
+
+### Setting up the altimeter
+
+The **Altimeter** page does what AltosUI does with an Altus Metrum altimeter, over its USB cable or
+by radio through a TeleDongle:
+
+- **Settings:** main height, apogee delay, igniter mode, mounting, radio, APRS, beeper, memory per
+  flight. Only what your altimeter reports is shown. Also the accelerometer calibration.
+- **Pyro channels** (TeleMega, EasyMega, EasyTimer…): the conditions of each channel.
+- **Live values and igniters:** battery, GPS, air pressure, igniter continuity, and the ground
+  test: choose an igniter, **ARM**, then **FIRE** within 10 s. It is refused while the stand is
+  armed.
+- **Flights:** download, graph and erase. Files go to the data folder as
+  `onboard_<serial>_flight<n>.eeprom` (AltosUI's format) and `.csv`. **Open flight file** also
+  shows `.telem` files.
+- **Find a rocket:** searches the usual channels for an altimeter that is sending.
+
+The altimeter must be in **idle mode**: switch it on lying flat. By radio, the frequency, data
+rate and callsign must be the same as in the altimeter. **Review and save** lists the old and new
+values, sends them, reads them back, and writes them only if all of them are right. **Simulated
+altimeter** in the list lets you try it all without hardware.
+
+Firmware can't be updated from the app: use AltosUI for that. **None of this has been tried on a
+real altimeter yet.** After the first save, compare the settings in AltosUI, and ground test before
+you fly.
 
 ### Status screen at the stand (optional)
 Made for an 800×480 HDMI display, such as the Elecrow 5" (5 V, about 0.3 A). Raspberry Pi 4 and
@@ -863,6 +888,7 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `staticfire/speaker.py` | the buzzer sounds on a computer's speaker |
 | `staticfire/direct.py` | T7 on the station computer: record only, no radio |
 | `staticfire/altus.py`, `flight_view.py` | rocket telemetry from an Altus Metrum TeleDongle, and the Flight tab |
+| `staticfire/altimeter.py`, `altimeter_page.py`, `altimeter_sim.py` | set up Altus Metrum altimeters, download their flights; the simulated altimeter |
 | `staticfire/screen.py` | status screen at the stand (separate program, display only) |
 | `staticfire/hardware.py` | USB-6008 (`nidaqmx`) and LabJack T7 (LJM) backends; simulator |
 | `staticfire/runfile.py` | crash-safe recorder, `.npz` run format, CSV import/export |

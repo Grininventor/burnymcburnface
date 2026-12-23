@@ -128,6 +128,8 @@ _P = {   # 24 x 24, drawn with lines
     "local": "M5 5 H19 V15 H5 Z M2.5 19 H21.5 M8 10.5 H10 L11.5 8 L13 12.5 L14 10.5 H16",
     "daq": "M3 6 H21 V18 H3 Z M6 13 H8.5 L10.5 9 L13 15.5 L15 12 H18",
     "analysis": "M4 4 V20 H20 M7 16 C9 6 11 6 13 9 S17 14 19 15",
+    "altimeter": "M7 3 H17 V21 H7 Z M10 7 H14 V11 H10 Z M10 14.5 H14 M10 17.5 H14 M4 7 H7 M4 12 H7 "
+                 "M4 17 H7 M17 7 H20 M17 12 H20 M17 17 H20",
     "settings": "M4 7 H13 M17 7 H20 M15 5 V9 M4 12 H7 M11 12 H20 M9 10 V14 "
                 "M4 17 H14 M18 17 H20 M16 15 V19",
 }
