@@ -1158,7 +1158,7 @@ class FiringPage(QtWidgets.QWidget):
             cell["ign"].set("ON" if st.get("ign") else "off",
                             "bad" if st.get("ign") else "text", bool(st.get("ign")))
         if link and st.get("daq_err"):
-            cell["rec"].set(NO_DAQ if st["daq_err"] == NO_DAQ else f"DAQ ERROR: {st['daq_err']}",
+            cell["rec"].set("NO DAQ" if st["daq_err"] == NO_DAQ else f"DAQ ERROR: {st['daq_err']}",
                             "bad", True)
         elif rec:
             cell["rec"].set(f"{rec_s:.0f} s", "bad", True)

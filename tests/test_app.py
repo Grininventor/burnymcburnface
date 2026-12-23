@@ -535,7 +535,7 @@ def test_daq_not_connected(env):
     assert spin(lambda: f.cl.link_ok and f.state == "SAFE" and f.b_arm.isEnabled())
     node.daq_error = "DAQ not connected"
     assert spin(lambda: "DAQ not connected" in f.state_lbl.text() and not f.b_arm.isEnabled())
-    assert not f.b_rec.isEnabled() and "DAQ not connected" in f.cells["rec"].val.text()
+    assert not f.b_rec.isEnabled() and "NO DAQ" in f.cells["rec"].val.text()
     assert f.value_cards[0].val.text() == "–"            # no old value that looks live
     w.go("ignition")
     assert spin(lambda: w.fire.big.text() == "NO DAQ" and not w.fire.b_arm.isEnabled())
