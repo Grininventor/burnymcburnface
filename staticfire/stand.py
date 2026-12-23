@@ -359,7 +359,7 @@ class StandNode:
             run = self.rec.name if self.rec.active else ""
             stem = run or time.strftime("run_%Y%m%d_%H%M%S")
             d.update(file=f"{stem}_fire.csv", trigger=trigger, sim=self.simulate,
-                     tz_min=round(time.localtime().tm_gmtoff / 60))
+                     tz_min=t7clock.zone_min())
             if run:
                 d["run"] = run
                 self.rec.meta["weather"] = dict(d)
@@ -401,7 +401,8 @@ class StandNode:
         now = time.monotonic()
         if now >= self._next_utc:
             self._next_utc = now + 5.0
-            st["utc"] = round(time.time())       # the station compares it with its own clock
+            # the station compares them with its own clock
+            st.update(utc=round(time.time()), tz=t7clock.zone_min())
         if self.weather and now >= self._next_wx:
             self._next_wx = now + 1.0
             st["wx"] = self._wx()
@@ -775,6 +776,8 @@ class StandNode:
             if cmd == "set_clock":
                 if self.state != SAFE or self.rec.active:
                     return {"ok": False, "msg": "set the clock only when SAFE and not recording"}
+                if "tz" in m:
+                    t7clock.set_zone(int(m["tz"]))
                 return self._set_clock(float(m["utc"]))
 
             if cmd == "set_sensors":
@@ -959,6 +962,7 @@ class StandNode:
         now = time.monotonic()
         quiet = now - self.last_hb if self.last_hb > 0 else None     # None: never heard
         st["link"] = quiet is not None and quiet < self.cfg["safety"]["link_timeout_s"]
+        st["tz"] = t7clock.zone_min()
         st["link_s"] = None if quiet is None else round(quiet, 1)
         if self.daq_error:                    # never show the last values as if they were live
             st["vals"], st["cont"] = [], None

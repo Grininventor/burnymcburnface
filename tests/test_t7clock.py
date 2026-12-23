@@ -58,6 +58,8 @@ def test_station_sets_the_clock_and_warns_if_it_cannot():
     status(-9000, state="ARMED")
     status(-9000, rec="run_x")
     assert not p.cmds                                    # right, or not a good moment
+    status(0, tz=t7clock.zone_min() + 60)
+    assert p.cmds == ["set_clock"]                       # the time is right, the zone isn't
     for _ in range(5):
         status(-3 * 86400)
     assert p.cmds == ["set_clock"] * 3                   # then it gives up and says so, once
@@ -65,7 +67,17 @@ def test_station_sets_the_clock_and_warns_if_it_cannot():
     assert "3 days behind" in text and problem
 
 
-def test_stand_takes_the_stations_time(tmp_path, computer, monkeypatch):
+@pytest.fixture
+def zone(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows")
+def test_stand_takes_the_stations_time(tmp_path, zone, computer, monkeypatch):
     from test_direct import start_node
     cfg, node, th, ev = start_node(tmp_path)
     ids = iter(range(100))
@@ -78,6 +90,12 @@ def test_stand_takes_the_stations_time(tmp_path, computer, monkeypatch):
         assert cmd("set_clock", utc=t)["ok"] and computer == [t]
         assert cmd("set_clock", utc=time.time())["ok"] and len(computer) == 1    # already right
         assert not cmd("set_clock", utc=5.0)["ok"]
+        for tz in (-570, 330, 60):                       # local time follows, UTC doesn't
+            assert cmd("set_clock", utc=time.time(), tz=tz)["ok"] and t7clock.zone_min() == tz
+            now = time.time()
+            assert time.strftime("%H:%M", time.localtime(now)) == time.strftime(
+                "%H:%M", time.gmtime(now + 60 * tz)) and node.screen_status()["tz"] == tz
+        assert not cmd("set_clock", utc=time.time(), tz=5000)["ok"]
 
         class Gps:
             def snapshot(self):

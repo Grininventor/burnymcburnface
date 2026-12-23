@@ -10,6 +10,7 @@ therefore runs --use before each start. If that fails, the stand starts anyway.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -43,6 +44,22 @@ def set_clock(dev) -> None:
 
 def set_computer(t: float) -> None:
     time.clock_settime(time.CLOCK_REALTIME, t)
+
+
+def zone_min() -> int:
+    """Local time minus UTC, in minutes."""
+    return round(time.localtime().tm_gmtoff / 60)
+
+
+def set_zone(minutes: int) -> None:
+    """Local time of this program only: needs no rights, and lasts until it ends."""
+    if not -14 * 60 <= minutes <= 14 * 60:
+        raise ValueError("that time zone can't be right")
+    if minutes != zone_min() and hasattr(time, "tzset"):         # not on Windows
+        h, m = divmod(abs(minutes), 60)
+        name = f"{'-' if minutes < 0 else '+'}{h:02d}{m:02d}"
+        os.environ["TZ"] = f"<{name}>{'+' if minutes < 0 else '-'}{h:02d}:{m:02d}"   # POSIX: reversed
+        time.tzset()
 
 
 def main(argv=None) -> int:

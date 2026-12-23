@@ -131,7 +131,9 @@ class Recorder:
             if self.active:
                 return self.name
             self.name = time.strftime("run_%Y%m%d_%H%M%S")
-            self.meta = dict(meta, start_wall=time.strftime("%Y-%m-%d %H:%M:%S"))
+            self.meta = dict(meta, start_wall=time.strftime("%Y-%m-%d %H:%M:%S"),
+                             start_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                             utc_offset_min=round(time.localtime().tm_gmtoff / 60))
             self.events = []
             self.t_first = None
             self.n = 0
@@ -167,7 +169,8 @@ class Recorder:
             self._f.close()
             name = self.name
             events = list(self.events)
-            meta = dict(self.meta, stop_wall=time.strftime("%Y-%m-%d %H:%M:%S"))
+            meta = dict(self.meta, stop_wall=time.strftime("%Y-%m-%d %H:%M:%S"),
+                        stop_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         return pack_bin(self.dir, name, events, meta, keep_from)
 
     def recover_orphans(self) -> list[str]:

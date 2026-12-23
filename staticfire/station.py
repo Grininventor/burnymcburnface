@@ -28,6 +28,7 @@ from .testinfo import TestInfoForm, spin
 from . import altus, prefs, theme, units
 from .flight_view import FlightView
 from .voice import CountdownCaller
+from .t7clock import zone_min
 from .weather import air_text, wind_text
 from .sitemap import SiteMap
 from .weather_page import WeatherView, WindStrip, current
@@ -773,14 +774,16 @@ class FiringPage(QtWidgets.QWidget):
 
     def check_clock(self, st: dict) -> None:
         """The stand names the recordings after its own clock, and a Raspberry Pi forgets the
-        time without power: give it ours. If it can't be set, say so once."""
+        time without power: give it ours, with the time zone. If it can't be set, say so once."""
         off = st["utc"] - time.time()
-        if abs(off) <= 2 or self._pending.get("set_clock"):
+        zone = st.get("tz", zone_min()) != zone_min()
+        if abs(off) <= 2 and not zone or self._pending.get("set_clock"):
             return
         if self.clock_tries < 3:
             if st.get("state") == "SAFE" and not st.get("rec"):
                 self.clock_tries += 1
-                self.run_cmd("set_clock", lambda: self.cl.command("set_clock", utc=time.time()))
+                self.run_cmd("set_clock", lambda: self.cl.command("set_clock", utc=time.time(),
+                                                                  tz=zone_min()))
         elif abs(off) > 60 and not self.clock_said:
             self.clock_said = True
             for unit, n in (("days", 86400), ("hours", 3600), ("minutes", 60)):

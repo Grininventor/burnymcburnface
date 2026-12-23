@@ -97,6 +97,14 @@ def gps_text(wx: dict | None) -> str:
     return f"{name} {wx['lat']:.6f}, {wx['lon']:.6f}"
 
 
+def clock_text(st: dict | None) -> str:
+    """Local time where the station is (sent to the stand), and international time."""
+    now = time.time()
+    zone = 60 * st["tz"] if st and "tz" in st else time.localtime(now).tm_gmtoff
+    return (time.strftime("%H:%M:%S", time.gmtime(now + zone)) + "    "
+            + time.strftime("%H:%M UTC", time.gmtime(now)))
+
+
 def disk_text(folder: str) -> tuple[str, bool]:
     p = os.path.abspath(folder)
     while not os.path.exists(p):
@@ -263,7 +271,7 @@ def main(argv=None) -> None:
             next_slow = now + 5
         beat = int(now * 5)
         scr.draw(view(st, cfg["channels"]), beat,
-                 time.strftime("%H:%M:%S    ") + footer, low)
+                 clock_text(st) + "    " + footer, low)
         if win.get_size() == (W, H):
             win.blit(scr.img, (0, 0))
         else:

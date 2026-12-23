@@ -559,8 +559,8 @@ A Pi without internet forgets the time when it loses power. A **T7-Pro** has a c
 battery, so with `--t7` the stand takes the time from it before each start. `bash setup/pi_usb.sh
 USERNAME --clock` sets the clocks of the Pi and, if plugged in, the T7-Pro from the Mac; do that now
 and then, as every clock drifts. `python -m staticfire.t7clock` only compares them. 
-The station also sets the stand's clock, and that of the T7-Pro, over the radio when it is more than
-2 s off and the stand is SAFE and not recording. With a GPS at the stand, the GPS time is used. If
+The station also sets the stand's clock (with its time zone), and that of the T7-Pro, over the radio
+when it is more than 2 s off and the stand is SAFE and not recording. With a GPS at the stand, the GPS time is used. If
 the clock can't be set (e.g. on a laptop), the station warns when it is more than a minute off. A VPN on the Mac can block the connection. If the Pi
 restarts by itself, the Mac's USB port gives too little power for it.
 

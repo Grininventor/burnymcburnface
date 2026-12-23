@@ -46,7 +46,7 @@ class ScreenView(QtWidgets.QWidget):
             self.footer, self.low = screen.footer_text(self.cfg["recording"]["data_dir"])
             self.next_slow = now + 5
         self.view = screen.view(st, self.cfg["channels"])
-        self.scr.draw(self.view, int(now * 5), time.strftime("%H:%M:%S    ") + self.footer,
+        self.scr.draw(self.view, int(now * 5), screen.clock_text(st) + "    " + self.footer,
                       self.low)
         data = self.pg.image.tobytes(self.scr.img, "RGB")
         self.img = QtGui.QImage(data, screen.W, screen.H, 3 * screen.W,
