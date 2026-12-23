@@ -39,7 +39,7 @@ def view(st: dict | None, chans: list[dict]) -> dict:
     """What to show for a status message (None = nothing recent). No drawing here."""
     if st is None:
         return {"title": "NO DATA", "color": IDLE, "sub": "The stand program is not running",
-                "tiles": [], "values": [], "wx": None}
+                "tiles": [], "values": [], "wx": None, "gps": ""}
     state, ext = st["state"], st.get("mode") == "external"
     title, color = state, STATE_COLORS.get(state, IDLE)
     sub = {"SAFE": "Remove the arm key before approaching",
@@ -84,17 +84,17 @@ def view(st: dict | None, chans: list[dict]) -> dict:
         x, name = max(temps)
         values.append((f"hottest: {name}", f"{x:.0f}", "°C"))
     return {"title": title, "color": color, "sub": sub, "tiles": tiles,
-            "values": values, "wx": st.get("wx")}
+            "values": values, "wx": st.get("wx"), "gps": gps_text(st.get("wx"))}
 
 
-def ip_address() -> str:
-    """This computer's address on the network (no packet is sent)."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            return s.getsockname()[0]
-    except OSError:
-        return "no network"
+def gps_text(wx: dict | None) -> str:
+    """Where the stand is, for the line under the weather."""
+    if wx is None:
+        return ""
+    if "lat" not in wx:
+        return "No GPS position"
+    name = "Position" if wx.get("pos") == "config" else "Last GPS" if wx.get("gps") else "GPS"
+    return f"{name} {wx['lat']:.6f}, {wx['lon']:.6f}"
 
 
 def disk_text(folder: str) -> tuple[str, bool]:
@@ -107,7 +107,7 @@ def disk_text(folder: str) -> tuple[str, bool]:
 
 def footer_text(folder: str) -> tuple[str, bool]:
     disk, low = disk_text(folder)
-    return f"{ip_address()}    {'DISK ALMOST FULL: ' if low else ''}{disk}", low
+    return f"{'DISK ALMOST FULL: ' if low else ''}{disk}", low
 
 
 class Screen:
@@ -209,6 +209,7 @@ class Screen:
                 self.values(v["values"], 456, 336, 1 if len(v["values"]) == 1 else 2)
         elif v["values"]:
             self.values(v["values"], 8, W - 16, len(v["values"]))
+        footer = "    ".join(x for x in (v["gps"], footer) if x)
         self.text(footer, 28, AMBER if low_disk else GREY, left=(12, 461), max_w=660)
         for i in range(4):                      # moving dots: the screen is alive
             pg.draw.circle(img, WHITE if i == beat % 4 else IDLE, (700 + i * 26, 461), 9)

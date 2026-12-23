@@ -42,7 +42,7 @@ and Cf for each run.
 | **Altimeter** | set up an Altus Metrum flight computer, test its igniters, download its flights |
 | **Analysis** | results, graphs and reports of recorded tests |
 | **Weather** | wind, air, GPS position and map of the stand, live, with the last hour of wind |
-| **Settings** | metric / imperial, light / dark, live graph colour, voice, start page, offline maps |
+| **Settings** | metric / imperial, light / dark, live graph colour, event log shown or hidden, voice, start page, offline maps |
 
 There is one connection at a time, opened when you choose a page. The menu locks while the
 stand is armed, so the page with ABORT can't be left.
@@ -613,7 +613,8 @@ It then starts at every boot and shows:
 - the state (SAFE, ARMED, FIRING, …), or the countdown while one is running
 - radio link (and for how long it has been lost), igniter continuity, sensors, recording
 - weather: wind speed, direction and gust, temperature, humidity, air pressure
-- thrust, pressure and the hottest thermocouple, IP address and free disk space
+- thrust, pressure and the hottest thermocouple
+- the GPS position of the stand, the time and the free disk space
 
 If there is no picture, add `video=HDMI-A-1:800x480@60` to the end of the line in
 `/boot/firmware/cmdline.txt`. The `hdmi_…` lines that display makers give for `config.txt` are
@@ -628,7 +629,7 @@ a test. **It is not a safety indicator:** the arm key makes the stand safe to ap
 the screen. If the stand program stops it shows NO DATA, and the dots at the bottom right
 stop moving if the screen freezes.
 
-The simulator app shows the same screen. To see it full size on any computer, run the stand and
+The simulator app shows the same screen, and has its own **Show the event log** box. To see it full size on any computer, run the stand and
 `python -m staticfire.screen --config config.toml --window`.
 
 ### Stand: laptop + NI USB-6008

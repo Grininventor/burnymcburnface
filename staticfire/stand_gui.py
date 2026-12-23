@@ -17,7 +17,7 @@ import time
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import screen, theme
+from . import prefs, screen, theme
 from .config import load_config
 from .stand import StandNode
 
@@ -97,6 +97,14 @@ class StandWindow(QtWidgets.QMainWindow):
         self.log = QtWidgets.QPlainTextEdit(readOnly=True)
         self.log.setMaximumBlockCount(2000)
         self.log.setFixedHeight(130)
+        self.options = QtWidgets.QHBoxLayout()
+        self.chk_log = QtWidgets.QCheckBox("Show the event log")
+        self.chk_log.setChecked(prefs.load("stand").get("log") is not False)
+        self.log.setVisible(self.chk_log.isChecked())
+        self.chk_log.toggled.connect(self.show_log)
+        self.options.addWidget(self.chk_log)
+        self.options.addStretch(1)
+        lay.addLayout(self.options)
         lay.addWidget(self.log)
         note = QtWidgets.QLabel(
             f"Config: {cfg.get('_config_path', '')}\nData: {cfg['recording']['data_dir']}")
@@ -117,13 +125,20 @@ class StandWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.critical(self, "Stand", f"Could not start the stand:\n{e}")
             raise
         if simulate:
-            self._add_speaker(lay)
+            self._add_speaker()
         self.thread = threading.Thread(target=self.node.run, daemon=True)
         self.thread.start()
         self.timer = QtCore.QTimer(self, interval=100, timeout=self.refresh)
         self.timer.start()
 
-    def _add_speaker(self, lay) -> None:
+    def show_log(self, on: bool) -> None:
+        self.log.setVisible(on)
+        try:
+            prefs.save("stand", {**prefs.load("stand"), "log": on})
+        except OSError as e:
+            logging.getLogger("stand").warning("could not save the setting: %s", e)
+
+    def _add_speaker(self) -> None:
         """Simulator: the stand's buzzer sounds on this computer's speaker."""
         try:
             from .speaker import SpeakerBuzzer
@@ -142,7 +157,7 @@ class StandWindow(QtWidgets.QMainWindow):
         if self.node.external:
             self.chk_buzzer.setEnabled(False)
             self.chk_buzzer.setText("Buzzer: not used with a separate ignition system")
-        lay.insertWidget(1, self.chk_buzzer)
+        self.options.insertWidget(0, self.chk_buzzer)
 
     def refresh(self):
         if self.screen:                      # no stand program: NO DATA, as on the Pi

@@ -209,7 +209,7 @@ def test_settings_are_applied_and_remembered(env):
     w.settings_page.chk_voice.setChecked(False)
     assert not w.voice.enabled
     w2 = gui.MainWindow(w.cfg_path)
-    assert w2.settings == {"units": "imperial", "theme": "dark", "live": "white",
+    assert w2.settings == {"log": "show", "units": "imperial", "theme": "dark", "live": "white",
                            "start": "home", "voice": False} and not w2.voice.enabled
     w2.close()
     (tmp / "settings" / "app.json").write_text('{"units": "cubits", "voice": 3}')
@@ -506,3 +506,20 @@ def test_rocket_telemetry_on_the_launch_page(env, monkeypatch):
     assert "not ready to fly" in text and "battery low" in text and col == "bad"
     w.altus.stop()
     assert list((tmp / "flights").glob("simflight_*.csv"))
+
+
+def test_event_log_can_be_hidden_but_problems_still_show(env):
+    w, node, spin, boxes, _ = env
+    box = w.settings_page.boxes["log"]
+    box.setCurrentIndex(box.findData("hide"))
+    w.go("ignition")
+    f = w.fire
+    assert spin(lambda: f.cl.link_ok)
+    assert not f.log.isVisible() and not f.log_title.isVisible()
+    f.say("all fine")
+    assert not f.problem.isVisible()
+    f.do_fire()                                          # without SHIFT
+    assert f.problem.isVisible() and "hold SHIFT" in f.problem.text()
+    assert gui.load_settings()["log"] == "hide"          # remembered
+    box.setCurrentIndex(box.findData("show"))
+    assert f.log.isVisible() and "all fine" in f.log.toPlainText() and not f.problem.isVisible()

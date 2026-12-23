@@ -58,13 +58,15 @@ DAQ_CARDS = [
     ("local", "Local DAQ", "A T7 connected to this computer records. No radio and no firing: "
                            "use it with a separate ignition system."),
 ]
-SETTINGS = {"units": "metric", "theme": "system", "live": "black", "start": "home"}
+SETTINGS = {"units": "metric", "theme": "system", "live": "black", "start": "home",
+            "log": "show"}
 CHOICES = {
     "units": [("Metric  (N, bar, mm, g)", "metric"), ("Imperial  (lbf, psi, in, lb)", "imperial")],
     "theme": [("Same as the system", "system"), ("Light", "light"), ("Dark", "dark")],
     "live": [("Dark", "black"), ("White (easier to read in sunlight)", "white")],
     "start": [("Home", "home"), ("Launch", "launch"), ("Remote DAQ", "station"),
               ("Ignition", "ignition"), ("Analysis", "analysis"), ("Weather", "weather")],
+    "log": [("Shown", "show"), ("Hidden (problems still appear)", "hide")],
 }
 
 
@@ -186,6 +188,7 @@ class SettingsPage(QtWidgets.QScrollArea):
         f = box("Appearance")
         choice(f, "theme", "Colours")
         choice(f, "live", "Live graphs")
+        choice(f, "log", "Event log")
         choice(f, "start", "When the app opens, show")
         f.addRow(label("All except Home and Analysis connect to the radio at once.", "muted", True))
         f = box("Voice")
@@ -516,6 +519,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.analysis.cfg = cfg
         self.fire = FiringPage(cfg, client, bridge, self)
         self.fire.set_graph_colours(self.settings["live"] == "white")
+        self.fire.show_log(self.settings["log"] == "show")
         self.stack.addWidget(self.fire)
         self.weather_page.set_client(client)
         client.start()
@@ -593,6 +597,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.recolor()
         elif key == "live" and self.fire is not None:
             self.fire.set_graph_colours(val == "white")
+        elif key == "log" and self.fire is not None:
+            self.fire.show_log(val == "show")
 
     def recolor(self) -> None:
         theme.apply(self.app, self.settings["theme"])

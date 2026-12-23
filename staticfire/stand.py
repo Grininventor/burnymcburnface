@@ -390,6 +390,8 @@ class StandNode:
                                 "wind_deg", "wind_gust_ms", "wind_avg_ms", "wind_avg_deg",
                                 "lat", "lon", "alt_m", "sats", "missing") if k in s}
         wx["pos"] = s.get("position", "")
+        if problem := self.weather.gps_problem():
+            wx["gps"] = problem
         return wx
 
     def _status_wx(self) -> dict:
@@ -400,8 +402,6 @@ class StandNode:
         if self.weather and now >= self._next_wx:
             self._next_wx = now + 1.0
             st["wx"] = self._wx()
-            if problem := self.weather.gps_problem():
-                st["wx"]["gps"] = problem
             if self.fired:
                 st["wx"]["fired"] = [self.fired["file"], self.fired["utc"]]
         return st

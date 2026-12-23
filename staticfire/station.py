@@ -232,8 +232,15 @@ class FiringPage(QtWidgets.QWidget):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
         self.log.setFixedHeight(96)
-        bottom.addWidget(caption("Event log"))
+        self.log_title = caption("Event log")
+        bottom.addWidget(self.log_title)
         bottom.addWidget(self.log)
+        self.problem = QtWidgets.QLabel()    # with the log hidden: what went wrong, for a while
+        self.problem.setWordWrap(True)
+        self.problem.hide()
+        self.problem_timer = QtCore.QTimer(self, singleShot=True, interval=20000,
+                                           timeout=self.problem.hide)
+        bottom.addWidget(self.problem)
         self.monitor = LinkMonitor("T7 link" if self.link_name == "T7" else "Radio link")
         bottom.addSpacing(4)
         bottom.addWidget(self.monitor)
@@ -555,8 +562,19 @@ class FiringPage(QtWidgets.QWidget):
     def meta(self) -> dict:
         return self.info.get_meta()
 
-    def say(self, text: str) -> None:
+    def say(self, text: str, problem: bool = False) -> None:
         self.log.appendPlainText(time.strftime("%H:%M:%S ") + text)
+        if problem and self.log.isHidden():
+            self.problem.setText(text)
+            set_style(self.problem, f"color:{theme.c('warn')}")
+            self.problem.show()
+            self.problem_timer.start()
+
+    def show_log(self, on: bool) -> None:
+        self.log.setVisible(on)
+        self.log_title.setVisible(on)
+        if on:
+            self.problem.hide()
 
     # ------------------------------------------------------------ actions
     def busy_sensor(self) -> bool:
@@ -695,7 +713,7 @@ class FiringPage(QtWidgets.QWidget):
 
     def do_fire(self):
         if not self.shift_down():          # belt and braces: SHIFT must be held now
-            self.say("FIRE ignored: hold SHIFT while clicking")
+            self.say("FIRE ignored: hold SHIFT while clicking", True)
             return
         if self._pending.get("fire"):      # a second press before the stand has answered
             return
@@ -733,7 +751,7 @@ class FiringPage(QtWidgets.QWidget):
         if tag.startswith("download"):
             self.downloading = False
         if err is not None:
-            self.say(f"{tag} FAILED: {err}")
+            self.say(f"{tag} FAILED: {err}", True)
             if tag in ("arm", "fire"):
                 QtWidgets.QMessageBox.critical(self, tag.upper(), str(err))
             return
@@ -895,7 +913,7 @@ class FiringPage(QtWidgets.QWidget):
             self.reset_peaks()             # they were measured from the old zero
         if e == "auto_tare" and ev.get("check"):
             self.say(f"CHECK {', '.join(ev['check'])}: the zero is over 10 % of the "
-                     "sensor's range. Something loaded, or a wiring fault?")
+                     "sensor's range. Something loaded, or a wiring fault?", True)
         # (no voice for these: it would cover the sound of the motor)
         if e == "burnout":
             self.burnt = True

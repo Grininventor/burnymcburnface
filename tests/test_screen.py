@@ -47,6 +47,17 @@ def test_radio_and_hottest_thermocouple():
     assert [x[0] for x in v["values"]] == ["thrust", "pressure"]
 
 
+def test_gps_position_under_the_weather():
+    def gps(wx):
+        return screen.view(status(wx=wx), CHANS)["gps"]
+    at = {"lat": 28.5721, "lon": -80.648}
+    assert gps({**at, "pos": "GPS"}) == "GPS 28.572100, -80.648000"
+    assert gps({**at, "pos": "GPS", "gps": "no fix"}).startswith("Last GPS 28.57")
+    assert gps({**at, "pos": "config"}).startswith("Position 28.57")
+    assert gps({}) == "No GPS position" and gps(None) == ""
+    assert screen.view(None, CHANS)["gps"] == ""
+
+
 class _Null:
     def write(self, data): pass
     def read(self, timeout=0.05):
@@ -99,7 +110,7 @@ def test_draws_every_state(tmp_path):
                           "humidity_pct": 60, "pressure_hpa": 1013.2}),
                status(wx={}), status(wx={"wind_ms": 0.0, "missing": "BME280, wind direction"}),
                status(daq_err="x" * 300)):
-        scr.draw(screen.view(st, CHANS), 1, "12:00:00    192.168.1.20    20.0 GB free", False)
+        scr.draw(screen.view(st, CHANS), 1, "12:00:00    20.0 GB free", False)
         assert scr.img.get_at((5, 5))[:3] == screen.view(st, CHANS)["color"]
 
 
@@ -107,7 +118,8 @@ def test_simulator_window_shows_the_same_screen(tmp_path, monkeypatch):
     pytest.importorskip("pygame")
     from PyQt6 import QtWidgets
 
-    from staticfire import stand_gui
+    from staticfire import prefs, stand_gui
+    monkeypatch.setattr(prefs, "user_dir", lambda kind: tmp_path / kind)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(stand_gui.StandWindow, "_add_speaker", lambda *a: None)     # silent
     monkeypatch.setattr(stand_gui, "StandNode", lambda cfg, simulate: StandNode(
@@ -124,6 +136,10 @@ def test_simulator_window_shows_the_same_screen(tmp_path, monkeypatch):
             time.sleep(0.02)
         assert w.screen.view["title"] == "SAFE" and w.screen.view["wx"]["wind_ms"] >= 0
         assert w.screen.img.pixelColor(5, 5).getRgb()[:3] == screen.OK
+        assert w.screen.view["gps"].startswith("GPS 28.57")
+        assert not w.log.isHidden()
+        w.chk_log.setChecked(False)
+        assert w.log.isHidden() and prefs.load("stand") == {"log": False}
         w.node.running = False
         w.thread.join(5)
         w.refresh()
