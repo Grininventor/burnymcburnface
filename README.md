@@ -168,7 +168,7 @@ safety checks then trigger your box, while the box's own key and arming stay in 
 ## Hardware notes
 
 ### 0–10 V sensors and the sensor list
-The example config is set up for amplified **0–10 V load cells (1, 5, 10, 20 and
+The example config is set up for amplified **0–10 V load cells (1, 2, 5, 10, 20 and
 50 kN) and pressure transducers (250 and 400 bar)**. These connect straight to
 the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
 

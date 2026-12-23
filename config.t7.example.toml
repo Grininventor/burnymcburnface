@@ -25,6 +25,11 @@ unit     = "N"
 scale    = 100.0      # 1000 N / 10 V
 offset_v = 0.0
 
+[sensors.LC-2kN]           # ME-Systeme KM40e
+unit     = "N"
+scale    = 200.0
+offset_v = 0.0
+
 [sensors.LC-5kN]
 unit     = "N"
 scale    = 500.0
@@ -78,7 +83,7 @@ physical = "AIN0"
 terminal = "rse"
 range_v  = 10.0
 tare     = true
-sensors  = ["LC-1kN", "LC-5kN", "LC-10kN", "LC-20kN", "LC-50kN"]
+sensors  = ["LC-1kN", "LC-2kN", "LC-5kN", "LC-10kN", "LC-20kN", "LC-50kN"]
 sensor   = "LC-5kN"       # default; choose in the station before each test
 
 [[channels]]
