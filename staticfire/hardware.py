@@ -68,6 +68,8 @@ def t7_ain_number(physical: str) -> int:
 # LJM errors that mean the T7 is not there (any more)
 LJM_GONE = (1224, 1226, 1227, 1231, 1236, 1239, 1240, 1261, 1262, 1263, 1264, 1314)
 
+LJM_CLAIMED = 1230                # another program has it open
+
 LJM_PAGE = "https://support.labjack.com/docs/ljm-software-installer-downloads-t4-t7-t8-digit"
 
 
@@ -80,7 +82,11 @@ def load_ljm():
         raise RuntimeError("the LabJack Python package is missing. Run: "
                            f'"{sys.executable}" -m pip install labjack-ljm') from e
     # without the driver the import succeeds, but the library handle is None
-    if getattr(ljm.ljm if hasattr(ljm, "ljm") else ljm, "_staticLib", True) is None:
+    mod = ljm.ljm if hasattr(ljm, "ljm") else ljm
+    if getattr(mod, "_staticLib", True) is None and hasattr(mod, "_loadLibrary"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            mod._staticLib = mod._loadLibrary()        # installed since this program started?
+    if getattr(mod, "_staticLib", True) is None:
         raise RuntimeError("LabJack's LJM driver is not installed on this computer. "
                            f"Get the installer for your system from {LJM_PAGE}")
     return ljm
@@ -104,6 +110,9 @@ class T7Device:
         try:
             self.handle = ljm.openS("T7", conn, ident)
         except Exception as e:
+            if getattr(e, "errorCode", None) == LJM_CLAIMED:
+                raise DaqMissing("another program is using the T7. Close it (Kipling, or "
+                                 f"another window of this app) and try again.\n\n({e})") from e
             raise DaqMissing(
                 f"cannot open the T7 (connection {conn}, device {ident}): {e}. Check the "
                 "cable (some USB cables only charge) and that no other program, such as "

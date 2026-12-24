@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from staticfire.config import load_config
-from staticfire.hardware import make_hardware, volts_to_eng
+from staticfire.hardware import DaqMissing, make_hardware, volts_to_eng
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -361,8 +361,22 @@ def test_t7_missing_driver_and_missing_device(fake_ljm, tmp_path):
     fake_ljm.openS = not_found
     with pytest.raises(RuntimeError, match="cannot open the T7.*NOT_FOUND"):
         T7Device(t7_cfg(tmp_path))
+
+    def claimed(*a):
+        e = Exception("CLAIMED_BY_ANOTHER_PROCESS")
+        e.errorCode = 1230
+        raise e
+    fake_ljm.openS = claimed
+    with pytest.raises(DaqMissing, match="another program is using the T7"):
+        T7Device(t7_cfg(tmp_path))
     fake_ljm._staticLib = None           # what labjack-ljm does without the driver
     with pytest.raises(RuntimeError, match="driver is not installed"):
+        T7Device(t7_cfg(tmp_path))
+    fake_ljm._loadLibrary = lambda: None
+    with pytest.raises(RuntimeError, match="driver is not installed"):
+        T7Device(t7_cfg(tmp_path))
+    fake_ljm._loadLibrary = object       # installed while the program is running
+    with pytest.raises(DaqMissing, match="another program"):
         T7Device(t7_cfg(tmp_path))
 
 
