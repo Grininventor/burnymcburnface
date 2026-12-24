@@ -10,20 +10,12 @@ import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from . import theme, units, weather
+from .inputs import kind_of
 
 PLOT_COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
                "#95a5a6"]
 KINDS = {"thrust": "Thrust", "pressure": "Pressure", "temperature": "Temperature",
          "other": "Other"}
-_UNITS = {"thrust": ("n", "kn", "lbf", "kgf"),
-          "pressure": ("pa", "kpa", "mpa", "bar", "mbar", "psi"),
-          "temperature": ("degc", "°c", "k", "degf", "°f")}
-
-
-def kind_of(chan: dict) -> str:
-    """What a channel measures, from its unit."""
-    u = chan.get("unit", "").lower()
-    return next((k for k, us in _UNITS.items() if u in us), "other")
 
 
 def caption(text: str) -> QtWidgets.QLabel:
@@ -98,9 +90,9 @@ class ValueCard(QtWidgets.QFrame):
         self.pick = None
         if len(idx) > 1:
             self.pick = QtWidgets.QComboBox()
-            self.pick.addItem("Hottest" if title == "Temperature" else "Highest", -1)
+            self.pick.addItem("Hottest" if title == "Temperature" else f"Highest {title.lower()}", -1)
             for i in idx:
-                self.pick.addItem(chans[i]["name"], i)
+                self.pick.addItem(f"{chans[i]['name']} ({chans[i]['physical']})", i)
             if kind_of(chans[idx[0]]) != "temperature":
                 self.pick.setCurrentIndex(1)
         lay.addWidget(self.pick or caption(title))

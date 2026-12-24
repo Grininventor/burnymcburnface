@@ -21,13 +21,14 @@ from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, Val
                         caption,
                         kind_of, panel, sensor_problem, set_style, set_text, show_clock,
                         show_number)
+from .inputs_box import InputsBox
 from .protocol import NO_DAQ
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
 from .summary import write_summary
 from .testinfo import TestInfoForm, spin
-from . import altus, prefs, theme, units
+from . import altus, inputs, prefs, theme, units
 from .flight_view import FlightView
 from .voice import CountdownCaller
 from .t7clock import zone_min
@@ -141,7 +142,14 @@ class FiringPage(QtWidgets.QWidget):
         # ---- sensor selection (channels with more than one sensor in [sensors])
         self.sensor_boxes: dict[str, QtWidgets.QComboBox] = {}
         self.sensor_box = None
-        multi = [c for c in self.chans if len(c.get("sensors", [])) > 1]
+        self.inputs_box = None
+        self.inputs_seen: list | None = None           # the stand's, already followed
+        if inputs.supported(cfg):
+            self.inputs_box = InputsBox(cfg)
+            self.inputs_box.chosen.connect(self.set_inputs)
+            side.addWidget(self.inputs_box)
+        multi = [c for c in self.chans if len(c.get("sensors", [])) > 1 and not
+                 (self.inputs_box and c["physical"].upper() in inputs.AINS)]
         if multi:
             sbx = self.sensor_box = QtWidgets.QGroupBox("Sensors fitted (sets the calibration)")
             sf = QtWidgets.QFormLayout(sbx)
@@ -558,6 +566,8 @@ class FiringPage(QtWidgets.QWidget):
     def units_changed(self) -> None:
         if self.calib.channels:
             self.calib.units_changed()
+        if self.inputs_box:
+            self.inputs_box.units_changed()
         for g in self.graphs:
             g.units_changed()
         self.plot_dirty = True
@@ -605,6 +615,30 @@ class FiringPage(QtWidgets.QWidget):
         if self.cl.status.get("sensors", {}).get(ch) == name:
             return
         self.run_cmd("set_sensors", lambda: self.cl.command("set_sensors", sensors={ch: name}))
+
+    def set_inputs(self, layout: list) -> None:
+        if self.inputs_box.loses_igniter_check() and self.mode != "external" and \
+                QtWidgets.QMessageBox.question(
+                    self, "Inputs", "Without the igniter check, the stand can be armed and fired "
+                    "with an igniter that is not connected or already burnt.\n\nUse these inputs "
+                    "anyway?") != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        self.run_cmd("set_inputs", lambda: {**self.cl.command("set_inputs", inputs=layout),
+                                            "layout": layout})
+
+    def follow_inputs(self, layout: list | None) -> None:
+        """The stand has other channels than this page: make the page again."""
+        if layout is None or layout == self.inputs_seen or self.inputs_box is None:
+            return
+        self.inputs_seen = layout
+        try:
+            want = inputs.structure(inputs.build(self.cfg, layout))
+        except ValueError as e:
+            self.say(f"CHECK: the stand's inputs don't fit this computer's config: {e}. "
+                     "Values may be shown wrongly", True)
+            return
+        if want != inputs.structure(self.chans):
+            QtCore.QTimer.singleShot(0, lambda: self.main.new_inputs(self, layout))
 
     def stop_recording(self):
         """Stop a manual recording, or a test after ignition."""
@@ -774,6 +808,11 @@ class FiringPage(QtWidgets.QWidget):
             if tag.endswith("+analyse"):
                 self.main.show_run(str(val))
         else:
+            if tag == "set_inputs" and val.get("saved"):
+                try:
+                    inputs.store(self.cfg, val["layout"])      # for a T7 on this computer
+                except OSError as e:
+                    self.say(f"could not save the inputs here: {e}", True)
             if tag == "tare":
                 self.zero_check = set()
                 self.reset_peaks()
@@ -800,6 +839,7 @@ class FiringPage(QtWidgets.QWidget):
                      f"{'ahead' if off > 0 else 'behind'}. Recordings get that date", True)
 
     def on_status(self, st: dict):
+        self.follow_inputs(st.get("inputs"))
         if "utc" in st:
             self.check_clock(st)
         prev, self.state = self.state, st.get("state", "?")
@@ -1102,6 +1142,13 @@ class FiringPage(QtWidgets.QWidget):
         self.b_tare.setEnabled(safe and not no_daq)
         set_style(self.ext_note, f"color:{theme.c('warn')};font-weight:bold")
         stand_sensors = st.get("sensors", {})
+        if self.inputs_box:
+            now = st.get("inputs") if link else None
+            busy = self._pending.get("set_inputs") or self.downloading
+            self.inputs_box.refresh(now, bool(safe and not rec and not busy), (
+                "No connection to the stand." if not link else
+                "The program on the stand computer is too old for this: update it."
+                if now is None else "Only while the stand is SAFE and not recording."))
         for ch, cb in self.sensor_boxes.items():
             cb.setEnabled(safe and not rec)
             want = stand_sensors.get(ch)
@@ -1149,7 +1196,10 @@ class FiringPage(QtWidgets.QWidget):
                              ("Characterisation" if kind == "bates" else "Static fire"))
         cell["link"].set("OK" if link else "NO LINK", "ok" if link else "bad", True)
         cont = st.get("cont")
-        if cont is None or not link:
+        if link and cont is None and "inputs" in st and not st.get("daq_err") and \
+                self.inputs_box and self.cfg["_base"]["continuity"] not in st["inputs"]:
+            cell["cont"].set("no check", "warn")
+        elif cont is None or not link:
             cell["cont"].set("–", "muted")
         else:
             cell["cont"].set("OK" if cont else "OPEN", "ok" if cont else "bad", True)

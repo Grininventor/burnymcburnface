@@ -52,12 +52,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import calibration, protocol as P, t7clock
+from . import calibration, inputs, protocol as P, t7clock
 from .config import MAX_POST_BURN_S, apply_sensor, load_config
 from .arming import make_arming
 from .buzzer import BuzzerDriver
 from .hardware import (DaqMissing, NoDaq, NullIgniter, daq_gone, daq_present, make_buzzer,
-                       make_hardware, volts_to_eng)
+                       make_hardware, remake_daq, volts_to_eng)
 from .runfile import Recorder
 from .transport import make_transport
 from .weather import make_weather, save_fire_file
@@ -72,8 +72,7 @@ class StandNode:
     def __init__(self, cfg: dict, simulate: bool = False, transport=None, no_daq: bool = False):
         """no_daq: run without the DAQ, which is not connected. Nothing can be armed or recorded."""
         self.cfg = cfg
-        self.chans = cfg["channels"]
-        self.names = [c["name"] for c in self.chans]
+        self.new_inputs = False           # chosen, to be used once the answer is sent
         self.no_daq = no_daq
         self.daq, self.igniter = ((NoDaq(cfg), NullIgniter()) if no_daq
                                   else make_hardware(cfg, simulate))
@@ -92,7 +91,7 @@ class StandNode:
         self.last_hold = 0.0                      # last sign that SHIFT is held
         self.tx = transport or make_transport(cfg["radio"], "stand")
         self.dec = P.FrameDecoder()
-        self.rec = Recorder(cfg["recording"]["data_dir"], self.chans)
+        self.rec = Recorder(cfg["recording"]["data_dir"], cfg["channels"])
         recovered = self.rec.recover_orphans()
         if recovered:
             log.warning("recovered interrupted recordings: %s", recovered)
@@ -115,14 +114,13 @@ class StandNode:
         self._ev_lock = threading.Lock()
         self._ev_resend: list = []          # [due, msg]
         self.handled_cmds: dict[int, dict] = {}   # cmd id -> ack (dedup retries)
-        self.tare = np.zeros(len(self.chans))
-        self.latest_eng = np.zeros(len(self.chans))
-        self.latest_volts = np.zeros(len(self.chans))
         self.daq_time = 0.0               # sample-clock time of last block end
         self.daq_time_mono = time.monotonic()
         self.last_run = ""
         self.daq_error = P.NO_DAQ if no_daq else ""
         self.running = False
+        self._daq_on = True
+        self._daq_thread: threading.Thread | None = None
         self.buzzer: BuzzerDriver | None = None
         self.buzzer_error = ""
         self.speaker = None              # simulator: sounds on this computer instead
@@ -130,17 +128,8 @@ class StandNode:
         rate = cfg["daq"]["rate_hz"]
         self.decim = max(1, int(round(rate / cfg["telemetry"]["rate_hz"])))
         self.tel_batch = int(cfg["telemetry"]["batch"])
-        self._tel_acc: list[np.ndarray] = []
-        self._tel_t0: float | None = None
-        self._hist = np.zeros((0, len(self.chans)))   # last ~2 s for tare
-        ig = cfg["igniter"]
-        self.cont_idx = (self.names.index(ig["continuity_channel"])
-                         if ig["continuity_channel"] else None)
-        self.external = ig["mode"] == "external"
-        self.sense_idx = (self.names.index(ig["ignition_sense_channel"])
-                          if ig["ignition_sense_channel"] else None)
-        tn = cfg["analysis"]["thrust_channel"]
-        self.thrust_idx = self.names.index(tn) if tn in self.names else None
+        self.external = cfg["igniter"]["mode"] == "external"
+        self.set_channels()
         self.wait_start = 0.0
         self.burn: dict | None = None       # burnout watch after ignition
         self.impulse: float | None = None   # N·s since ignition, for the live display
@@ -150,6 +139,63 @@ class StandNode:
         self._screen_addr = ("127.0.0.1", int(cfg["screen"]["port"]))
         self._screen_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._screen_sock.setblocking(False)
+
+    def set_channels(self) -> None:
+        """Everything that depends on which channels there are."""
+        self.cont_idx = None              # first: another thread may be asking for the status
+        self.chans = self.rec.chans = self.cfg["channels"]
+        self.names = [c["name"] for c in self.chans]
+        n = len(self.chans)
+        self.tare, self.latest_eng, self.latest_volts = np.zeros(n), np.zeros(n), np.zeros(n)
+        self._hist = np.zeros((0, n))     # last ~2 s for tare
+        self._tel_acc: list[np.ndarray] = []
+        self._tel_t0: float | None = None
+
+        def index(name: str) -> int | None:
+            return self.names.index(name) if name in self.names else None
+        ig = self.cfg["igniter"]
+        self.sense_idx = index(ig["ignition_sense_channel"])
+        self.thrust_idx = index(self.cfg["analysis"]["thrust_channel"])
+        self.cont_idx = index(ig["continuity_channel"])
+
+    def _set_inputs(self, layout: list) -> dict:
+        if self.state != SAFE or self.rec.active:
+            return {"ok": False, "msg": "change inputs only when SAFE and not recording"}
+        if self.daq_error and not self.no_daq:
+            return {"ok": False, "msg": self._hw_msg(self.daq_error)}
+        if layout != inputs.current(self.cfg):
+            inputs.apply(self.cfg, layout)        # a bad layout ends here, nothing is changed
+            self.new_inputs = True
+        if not self.simulate:                     # not the simulator: the choice is for the T7
+            inputs.store(self.cfg, layout)
+        return {"ok": True, "msg": "inputs set", "saved": not self.simulate}
+
+    def use_new_inputs(self) -> None:
+        """Restart the measuring with the channels now in cfg. The fire line is not touched."""
+        self.new_inputs = False
+        th, self._daq_thread = self._daq_thread, None
+        self._daq_on = False
+        if th:
+            th.join(5)
+        with self.lock:
+            self.set_channels()
+            if not self.no_daq:
+                try:
+                    if th and th.is_alive():
+                        raise RuntimeError("the DAQ does not answer")
+                    self.daq = remake_daq(self.cfg, self.daq, self.igniter)
+                except Exception as e:
+                    log.exception("inputs")
+                    self.daq_error = P.NO_DAQ if daq_gone(e) else str(e)
+        if not self.daq_error:
+            self._start_daq()
+        self.emit("inputs", **{a: x or "not used" for a, x in
+                               zip(inputs.AINS, inputs.current(self.cfg))})
+
+    def _start_daq(self) -> None:
+        self._daq_on = True
+        self._daq_thread = threading.Thread(target=self.daq_loop, daemon=True, name="daq")
+        self._daq_thread.start()
 
     # ------------------------------------------------------------ radio out
     def send(self, mtype: int, body: bytes = b"") -> None:
@@ -870,6 +916,12 @@ class StandNode:
                 return {"ok": True, "msg": ("set " + ", ".join(changed) + "; re-tare")
                         if changed else "unchanged"}
 
+            if cmd == "set_inputs":
+                try:
+                    return self._set_inputs(m["inputs"])
+                except ValueError as e:
+                    return {"ok": False, "msg": str(e)}
+
             if cmd == "cal_read":
                 return self._cal_read(m["channel"])
 
@@ -905,11 +957,12 @@ class StandNode:
 
     # ------------------------------------------------------------ threads
     def daq_loop(self) -> None:
-        dt = 1.0 / self.daq.rate
+        daq = self.daq
+        dt = 1.0 / daq.rate
         try:
-            self.daq.start()
-            while self.running:
-                t0, volts = self.daq.read_block()
+            daq.start()
+            while self.running and self._daq_on:
+                t0, volts = daq.read_block()
                 n = volts.shape[0]
                 with self.lock:
                     self.daq_time = t0 + n * dt
@@ -933,7 +986,7 @@ class StandNode:
                 self.igniter.set(False)
         finally:
             try:
-                self.daq.stop()
+                daq.stop()
             except Exception:
                 pass
 
@@ -992,6 +1045,8 @@ class StandNode:
             "sensors": {c["name"]: c["sensor"] for c in self.chans if c.get("sensor")},
             "vals": [round(float(v), 3) for v in self.latest_eng],
         }
+        if inputs.supported(self.cfg):
+            st["inputs"] = inputs.current(self.cfg)
         if self.daq_error:                    # never show the last values as if they were live
             st["vals"], st["cont"] = [], None
         if self.impulse is not None:
@@ -1062,7 +1117,7 @@ class StandNode:
 
     def run(self) -> None:
         self.running = True
-        threading.Thread(target=self.daq_loop, daemon=True, name="daq").start()
+        self._start_daq()
         threading.Thread(target=self.file_loop, daemon=True, name="file").start()
         status_dt = 1.0 / self.cfg["telemetry"]["status_hz"]
         next_status = 0.0
@@ -1085,6 +1140,9 @@ class StandNode:
                     if fr.type == P.Msg.CMD:
                         ack = self.handle_cmd(fr.json())
                         self.send_json(P.Msg.ACK, ack)
+                        if self.new_inputs:
+                            self.use_new_inputs()
+                            next_status = 0.0
                         if ack.get("cmd") in ("arm", "fire", "abort", "disarm"):
                             self.send_json(P.Msg.STATUS, self.status())
                 self.tick()

@@ -486,6 +486,13 @@ def make_hardware(cfg: dict, simulate: bool):
     raise ValueError(f"unknown daq backend {backend!r}; use one of {BACKENDS}")
 
 
+def remake_daq(cfg: dict, old, igniter):
+    """The same DAQ with other channels. Its connection and the fire line stay as they are."""
+    if isinstance(old, SimDaq):
+        return SimDaq(cfg, igniter)
+    return T7Daq(cfg, old.dev) if isinstance(old, T7Daq) else NoDaq(cfg)
+
+
 def volts_to_eng(volts: np.ndarray, chans: list[dict]) -> np.ndarray:
     scale = np.array([c["scale"] for c in chans])
     off = np.array([c["offset_v"] for c in chans])

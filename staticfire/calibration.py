@@ -28,6 +28,16 @@ def path_for(cfg: dict) -> Path | None:
     return Path(p).with_suffix(".calibration.json") if p else None
 
 
+def write_json(path: Path, obj) -> None:
+    """All of it or nothing: the Pi may lose its power at any time."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def _number(x) -> bool:
     return type(x) in (int, float) and math.isfinite(x)
 
@@ -90,12 +100,7 @@ def store(cfg: dict, name: str, cal: dict | None, save: bool = True) -> None:
             saved[name] = {"scale": cal["scale"], "offset_v": cal["offset_v"],
                            "unit": sen["unit"], "date": cal.get("date", ""),
                            "points": cal.get("points", [])}
-        tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(saved, f, indent=1)
-            f.flush()
-            os.fsync(f.fileno())               # the Pi may lose its power at any time
-        os.replace(tmp, path)
+        write_json(path, saved)
     if cal is not None:
         _apply(sen, cal)
     elif "nominal" in sen:

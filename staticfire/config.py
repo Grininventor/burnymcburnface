@@ -6,7 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import calibration
+from . import calibration, inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -153,6 +153,8 @@ def load_config(path: str | Path | None) -> dict:
     if cfg["radio"].get("max_bytes_per_s") in (0, "", None):
         cfg["radio"]["max_bytes_per_s"] = None
     calibration.load_into(cfg)
+    inputs.remember(cfg)
+    inputs.load_into(cfg)
     validate(cfg)
     return cfg
 
@@ -251,8 +253,8 @@ def validate(cfg: dict) -> None:
         raise ValueError(f"ignition_sense_channel {sc!r} is not a defined channel")
     if ig["mode"] == "external":
         cfg["safety"]["require_continuity"] = False
-        if not sc and not (ig["detect_thrust_n"] > 0
-                           and cfg["analysis"]["thrust_channel"] in names):
+        if not sc and not cfg["recording"]["until_stop"] and not (
+                ig["detect_thrust_n"] > 0 and cfg["analysis"]["thrust_channel"] in names):
             raise ValueError("external ignition mode needs an ignition_sense_channel "
                              "and/or detect_thrust_n > 0 with a thrust channel")
     bz = cfg["buzzer"]

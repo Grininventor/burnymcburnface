@@ -73,6 +73,7 @@ class FakeLJM:
         self.streaming = True
         self.spr, self.nch, self.rate = scans_per_read, n, rate
         self.t_start = time.monotonic()
+        self.reads, self.addrs = 0, list(addrs)
         return rate
 
     def eStreamRead(self, h):
@@ -86,7 +87,8 @@ class FakeLJM:
         a = np.zeros((self.spr, self.nch))
         a[:, 0] = 0.0002          # thrust bridge, 0.2 mV
         a[:, 1] = 0.5             # pressure at 0 bar
-        a[:, 2] = 2.4             # continuity OK
+        if self.nch > 2:
+            a[:, 2] = 2.4         # continuity OK
         if self.n_lost_every and self.reads % self.n_lost_every == 0:
             a[:3, :] = self.DUMMY
         return a.ravel().tolist(), 0, 0

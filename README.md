@@ -51,7 +51,7 @@ stand is armed, so the page with ABORT can't be left.
     clock** (down to ignition, then up), and one graph of thrust and pressure.
   - **Thrust, Pressure, Temperature:** one tab per kind of measurement, made from the
     channels in the config file. **All graphs** shows them above each other.
-  - **Test setup and runs:** test data, sensors fitted, files on the stand computer.
+  - **Test setup and runs:** test data, what is connected to each input, files on the stand computer.
   - **Calibration:** measure a sensor's scale with known weights or pressures.
 - Under a value you see its peak, or in colour what is wrong with the sensor: **no signal**,
   **at limit** (overload or a wiring fault) or **check zero**. An input with nothing connected
@@ -178,12 +178,19 @@ the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
   shared ground wires. Power the sensors from their own supply (usually 12–30 V, check
   the datasheets). The T7 can't power them, so the stand needs a 24 V battery or a
   boost converter.
-- **Sensor list:** every sensor you own is in `[sensors]` with its calibration. Each
-  channel lists which sensors can be fitted. The station shows a **Sensors fitted**
-  dropdown for each channel: pick the load cell and transducer before each test, then
-  press **Tare**. The stand applies that calibration, and the sensor name and
-  calibration are saved in the run file and shown in the report. You can only change
-  sensors while the stand is SAFE and not recording.
+- **Sensor list:** every sensor you own is in `[sensors]` with its calibration. Under **Test
+  setup and runs**, choose **what is connected to the T7**: each of AIN0–AIN3 can be any
+  sensor, the igniter check, or not used. Press **Use these inputs**, then **Tare**. The
+  sensor name and calibration are saved in the run file and shown in the report. You can
+  only change inputs while the stand is SAFE and not recording.
+  - The first load cell becomes `thrust` and the first pressure sensor `pressure`: the
+    analysis and the burnout detection use those. Further ones are `thrust2`, `pressure2`, …
+  - Without the igniter check on any input, the stand can be armed with an open igniter:
+    the station asks first and then shows **no check**.
+  - The choice is kept next to the config (`config.toml` → `config.inputs.json`) and takes
+    the place of the AIN0–AIN3 `[[channels]]`; delete that file to go back to them.
+    Channels on other inputs (CB37) always come from the config. With differential wiring on
+    AIN0–AIN3 there is a menu per channel instead, with the sensors that channel lists.
 - **Calibration:** the config's values are nominal (capacity / 10 V). Replace them with the
   numbers from each sensor's calibration sheet, or measure them in the **Calibration** tab of
   the DAQ page: take a reading with no load, then with known weights (or pressures read from a

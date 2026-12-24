@@ -236,6 +236,8 @@ class StationClient:
                 cb(self.status)
         elif fr.type == P.Msg.TELEM:
             t, d = P.unpack_telem(fr.body)
+            if d.shape[1] != len(self.chans):      # its inputs were changed: the status says how
+                return
             self.telem_frames += 1
             self.telem_samples += len(t)
             self._write_backup(t, d)

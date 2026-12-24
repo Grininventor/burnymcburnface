@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import prefs, speech, theme, units
+from . import inputs, prefs, speech, theme, units
 from .config import DEFAULTS, load_config
 from .station import AnalysisTab, Bridge, FiringPage
 from .station_client import StationClient
@@ -511,18 +511,57 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _connected(self, kind: str, cfg: dict, client: StationClient) -> None:
         self.kind, self.client = kind, client
-        bridge = Bridge()
-        client.on_status.append(bridge.status.emit)
-        client.on_telem.append(bridge.telem.emit)
-        client.on_event.append(bridge.event.emit)
-        client.on_fired.append(bridge.fired.emit)
         self.analysis.cfg = cfg
+        self._make_fire(cfg, client)
+        self.weather_page.set_client(client)
+        client.start()
+
+    def _make_fire(self, cfg: dict, client: StationClient) -> None:
+        bridge = Bridge()
+        client.on_status[:] = [bridge.status.emit]
+        client.on_telem[:] = [bridge.telem.emit]
+        client.on_event[:] = [bridge.event.emit]
+        client.on_fired[:] = [bridge.fired.emit]
         self.fire = FiringPage(cfg, client, bridge, self)
         self.fire.set_graph_colours(self.settings["live"] == "white")
         self.fire.show_log(self.settings["log"] == "show")
         self.stack.addWidget(self.fire)
-        self.weather_page.set_client(client)
-        client.start()
+
+    def new_inputs(self, page: FiringPage, layout: list) -> None:
+        """The stand's inputs were changed: the firing page again, for the new channels."""
+        old = self.fire
+        if page is not old or old is None:
+            return                               # disconnected or done meanwhile
+        if inputs.current(old.cfg) != layout:    # with a T7 here, the stand program did it
+            try:
+                inputs.apply(old.cfg, layout)
+            except ValueError as e:
+                old.say(f"CHECK: the stand's inputs can't be shown: {e}", True)
+                return
+        self.client.chans = old.cfg["channels"]
+        shown = self.stack.currentWidget() is old
+        old.shut_down()
+        self._make_fire(old.cfg, self.client)
+        new = self.fire
+        new.log.setPlainText(old.log.toPlainText())
+        new.info.set_meta(old.info.get_meta())
+        new.chk_auto.setChecked(old.chk_auto.isChecked())
+        new.post_burn.setValue(old.post_burn.value())
+        new.set_purpose(old.purpose)
+        for n, b in old.cd_buttons.items():
+            if b.isChecked():
+                new.cd_buttons[n].setChecked(True)
+        new.b_free.setChecked(old.b_free.isChecked())
+        for i in range(old.runs.count()):
+            new.runs.addItem(old.runs.itemText(i))
+        if old.tabs.currentWidget() is old.setup_tab:
+            new.show_setup()
+        new.inputs_seen = layout
+        if shown:
+            self.stack.setCurrentWidget(new)
+        self.stack.removeWidget(old)
+        old.deleteLater()
+        self.update_nav()
 
     def connect_failed(self, kind: str, err: str) -> None:
         if kind == "daq":

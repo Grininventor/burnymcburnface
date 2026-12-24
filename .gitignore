@@ -13,6 +13,7 @@ runs_stand/
 runs_station/
 config.toml
 *.calibration.json*
+*.inputs.json*
 
 .DS_Store
 
