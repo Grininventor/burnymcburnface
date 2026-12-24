@@ -748,8 +748,8 @@ python -m staticfire.station --config config.toml          # at the station
 ```
 
 Test procedure in the GUI:
-1. Check that the radio shows OK. Under **Sensors fitted**, pick the load cell and
-   pressure transducer on the stand. With the motor not loaded, press **Tare sensors**.
+1. Check that the radio shows OK. Under **Test setup and runs**, check what is
+   connected to each input. With the motor not loaded, press **Tare sensors**.
 2. Choose the **test type** and fill in the test info. This can wait until after the test:
    fill it in on the **Analysis** page, press **Analyse**, then save it into the run file.
    - **Static fire**: motor name, propellant mass, throat Ø, exit Ø.
@@ -961,6 +961,20 @@ python -m staticfire.station --config config.toml --analyse runs_station/run_xxx
 | `docs/staticfire-stand.service` | systemd unit to start the stand node at boot on a Pi |
 | `staticfire/stand_gui.py` | window with the stand screen and log around the stand node (used by the simulator app) |
 | `staticfire/appsupport.py` | config location for the Mac apps (`~/Documents/StaticFire`) |
-| `packaging/` | Mac app entry points and `build_mac.sh` |
+| `staticfire/inputs.py`, `inputs_box.py` | what is connected to AIN0–AIN3, chosen in the station |
+| `staticfire/calibration.py`, `calibration_page.py` | measured sensor scales, and the Calibration tab |
+| `staticfire/update.py`, `update_box.py`, `setup/update_guard.py` | updating the stand from the station, and going back |
+| `packaging/` | builds the apps and the release files |
 
-Run the tests with: `pip install pytest && python -m pytest tests`
+## Changing it, and licence
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run it from the source code without hardware,
+where things are, and how to test.
+
+Copyright © 2026 Grininventor and contributors. Free software under the
+[GNU General Public License, version 3](LICENSE), without any warranty: you may use, change and
+share it, and if you give a changed version to others, they must get its source code too.
+As an additional permission under section 7 of that licence, you may combine this program with
+LabJack's LJM library and share the result.
+
+**You use it at your own risk.** Rocket motors and igniters can injure and kill. Follow the law
+and the rules of your range; this program doesn't replace them.

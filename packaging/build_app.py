@@ -69,6 +69,7 @@ def main() -> None:
             "--add-data", f"{ROOT / 'staticfire' / 'icon.svg'}:staticfire",
             "--add-data", f"{ROOT / 'config.t7.example.toml'}:examples",
             "--add-data", f"{BUILD / 'stand.zip'}:examples",
+            "--add-data", f"{ROOT / 'LICENSE'}:.",
             "--exclude-module", "tkinter", "--exclude-module", "PyQt5",
             "--exclude-module", "PySide6", "--distpath", str(dist),
             "--workpath", str(BUILD / "pyinstaller"), "--specpath", str(BUILD / "pyinstaller"),

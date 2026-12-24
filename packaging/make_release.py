@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release"
 PI = ["staticfire/*.py", "staticfire/icon.svg", "setup/*.sh", "setup/*.py", "docs/*.service",
-      "requirements-stand-t7.txt", "config.t7.example.toml"]
+      "requirements-stand-t7.txt", "config.t7.example.toml", "LICENSE"]
 
 
 def pack(name: str, files: dict[str, Path]) -> None:
@@ -46,6 +46,7 @@ def main() -> None:
     pack("Burny-Pi.zip", {**pi, "DAQ/INSTALL.txt": ROOT / "packaging" / "install_pi.txt"})
     pack("Burny-Weather-Station.zip", {
         "Burny Weather Station/main.py": ROOT / "weather_station" / "main.py",
+        "Burny Weather Station/LICENSE": ROOT / "LICENSE",
         "Burny Weather Station/INSTALL.txt": ROOT / "packaging" / "install_weather.txt"})
 
 
