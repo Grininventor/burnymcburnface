@@ -52,6 +52,7 @@ stand is armed, so the page with ABORT can't be left.
   - **Thrust, Pressure, Temperature:** one tab per kind of measurement, made from the
     channels in the config file. **All graphs** shows them above each other.
   - **Test setup and runs:** test data, sensors fitted, files on the stand computer.
+  - **Calibration:** measure a sensor's scale with known weights or pressures.
 - Under a value you see its peak, or in colour what is wrong with the sensor: **no signal**,
   **at limit** (overload or a wiring fault) or **check zero**. An input with nothing connected
   can look normal, so check the value itself.
@@ -183,9 +184,17 @@ the T7 on the ±10 V range: no amplifier and no high-gain ranges needed.
   press **Tare**. The stand applies that calibration, and the sensor name and
   calibration are saved in the run file and shown in the report. You can only change
   sensors while the stand is SAFE and not recording.
-- **Calibration:** the example values are nominal (capacity / 10 V). Replace them with
-  the numbers from each sensor's calibration sheet, or check with known weights and a
-  reference gauge.
+- **Calibration:** the config's values are nominal (capacity / 10 V). Replace them with the
+  numbers from each sensor's calibration sheet, or measure them in the **Calibration** tab of
+  the DAQ page: take a reading with no load, then with known weights (or pressures read from a
+  reference gauge), and save. It fits a straight line, shows how far each reading is from it,
+  and refuses readings that are still changing or at the end of the input's range.
+  - A calibration belongs to the sensor, not to the input. Two sensors of the same type need
+    two names in `[sensors]`, or they share one calibration.
+  - It is saved next to the config, on the stand and on the station computer
+    (`config.toml` → `config.calibration.json`), and **takes the place of `scale` and
+    `offset_v` in the config** until you press *Back to the config's values*.
+  - Recordings store the calibration they were made with; older ones don't change.
 - **Pick the smallest load cell that covers your peak thrust** (with margin for
   spikes): its error is a percentage of its full scale, so a 50 kN cell is coarse for small motors.
 - In external ignition mode the thrust trigger adapts to the noise, so a large, coarse

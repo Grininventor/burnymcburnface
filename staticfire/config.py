@@ -6,6 +6,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from . import calibration
+
 ROOT = Path(__file__).resolve().parents[1]
 
 MAX_POST_BURN_S = 300
@@ -150,6 +152,7 @@ def load_config(path: str | Path | None) -> dict:
     cfg["_config_path"] = str(Path(path).resolve()) if path else ""
     if cfg["radio"].get("max_bytes_per_s") in (0, "", None):
         cfg["radio"]["max_bytes_per_s"] = None
+    calibration.load_into(cfg)
     validate(cfg)
     return cfg
 

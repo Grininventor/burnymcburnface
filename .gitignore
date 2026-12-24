@@ -12,6 +12,7 @@ dist/
 runs_stand/
 runs_station/
 config.toml
+*.calibration.json*
 
 .DS_Store
 

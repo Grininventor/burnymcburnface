@@ -260,7 +260,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lay.setSpacing(0)
         nav = QtWidgets.QFrame()
         nav.setObjectName("nav")
-        nav.setFixedWidth(164)
+        nav.setFixedWidth(172)
         nl = QtWidgets.QVBoxLayout(nav)
         nl.setContentsMargins(10, 18, 10, 14)
         nl.setSpacing(4)

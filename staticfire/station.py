@@ -16,6 +16,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .analysis import analyze_meta, mean_throat_mm, summary_rows, write_report
 from .config import MAX_POST_BURN_S
+from .calibration_page import CalibrationTab
 from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, ValueCard, WeatherPanel,
                         caption,
                         kind_of, panel, sensor_problem, set_style, set_text, show_clock,
@@ -298,6 +299,9 @@ class FiringPage(QtWidgets.QWidget):
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setWidget(setup)
         self.tabs.addTab(scroll, "Test setup and runs")
+        self.calib = CalibrationTab(cfg, client)
+        if self.calib.channels:
+            self.tabs.addTab(self.calib, "Calibration")
         self.tabs.currentChanged.connect(self.tab_changed)
 
         rbox = QtWidgets.QGroupBox("Runs on the stand computer")
@@ -552,6 +556,8 @@ class FiringPage(QtWidgets.QWidget):
             g.set_white(white)
 
     def units_changed(self) -> None:
+        if self.calib.channels:
+            self.calib.units_changed()
         for g in self.graphs:
             g.units_changed()
         self.plot_dirty = True

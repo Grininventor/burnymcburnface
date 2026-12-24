@@ -52,7 +52,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import protocol as P, t7clock
+from . import calibration, protocol as P, t7clock
 from .config import MAX_POST_BURN_S, apply_sensor, load_config
 from .arming import make_arming
 from .buzzer import BuzzerDriver
@@ -621,6 +621,43 @@ class StandNode:
             threading.Thread(target=work, daemon=True).start()
         return {"ok": True, "msg": f"stand set to the {source}'s time"}
 
+    def _cal_read(self, channel: str) -> dict:
+        """Volts of one input over the last 2 s, and the calibration in use."""
+        if self.daq_error:
+            return {"ok": False, "msg": self._hw_msg(self.daq_error)}
+        if self.state != SAFE:
+            return {"ok": False, "msg": "calibrate only when SAFE"}
+        j = self.names.index(channel)
+        c = self.chans[j]
+        if not c.get("sensor"):
+            return {"ok": False, "msg": f"{channel} has no sensor from the list"}
+        if len(self._hist) < 2 * self.daq.rate:
+            return {"ok": False, "msg": "not enough data yet"}
+        sen = self.cfg["sensors"][c["sensor"]]
+        return {"ok": True, "msg": "", **calibration.reading(self._hist[:, j], c["range_v"]),
+                "sensor": c["sensor"], "scale": c["scale"], "offset_v": c["offset_v"],
+                "date": sen.get("calibrated", {}).get("date", "")}
+
+    def _cal_set(self, m: dict) -> dict:
+        name = m["sensor"]
+        if self.state != SAFE or self.rec.active:
+            return {"ok": False, "msg": "calibrate only when SAFE and not recording"}
+        if name not in self.cfg["sensors"]:
+            return {"ok": False, "msg": f"the stand doesn't know a sensor {name!r}"}
+        cal = m.get("cal")
+        if cal is not None and cal.get("unit") != self.cfg["sensors"][name]["unit"]:
+            return {"ok": False, "msg": "the stand has this sensor in another unit"}
+        # the simulator must not change the calibration of the real sensors
+        calibration.store(self.cfg, name, cal, save=not self.simulate)
+        for j, c in enumerate(self.chans):
+            if c.get("sensor") == name:
+                apply_sensor(c, name, self.cfg["sensors"])
+                self.tare[j] = 0.0              # it was in the old calibration
+        sen = self.cfg["sensors"][name]
+        self.emit("calibrated", sensor=name, scale=round(sen["scale"], 4),
+                  offset_v=round(sen["offset_v"], 5))
+        return {"ok": True, "msg": "saved", "saved": not self.simulate}
+
     def _do_cmd(self, cmd: str, m: dict) -> dict:
         s = self.cfg["safety"]
         with self.lock:
@@ -832,6 +869,12 @@ class StandNode:
                     self.emit("sensors", changed=changed)
                 return {"ok": True, "msg": ("set " + ", ".join(changed) + "; re-tare")
                         if changed else "unchanged"}
+
+            if cmd == "cal_read":
+                return self._cal_read(m["channel"])
+
+            if cmd == "cal_set":
+                return self._cal_set(m)
 
             if cmd == "list_runs":
                 return {"ok": True, "runs": self.rec.list_runs()[-30:]}

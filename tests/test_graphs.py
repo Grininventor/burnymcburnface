@@ -77,7 +77,7 @@ def test_stand_restart_goes_back_to_stand_time(tab):
 
 def test_every_tab_shows_its_own_measurement(tab):
     names = [tab.tabs.tabText(i) for i in range(tab.tabs.count())]
-    assert names == ["Dashboard", "Thrust", "Pressure", "All graphs", "Test setup and runs"]
+    assert names == ["Dashboard", "Thrust", "Pressure", "All graphs", "Test setup and runs", "Calibration"]
     feed(tab, 10, 14)
     for i, chans in ((0, [0, 1, 3]), (1, [0]), (2, [1, 3]), (3, [0, 1, 3])):
         tab.tabs.setCurrentIndex(i)                     # draws at once, without new data

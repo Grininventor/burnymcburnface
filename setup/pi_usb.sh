@@ -44,7 +44,7 @@ fi
 make_config
 run=--sim; [ "$what" = --t7 ] && run=--stand
 rsync -a --exclude .venv --exclude .git --exclude build --exclude dist --exclude screenshots \
-  --exclude 'runs_*' --exclude '/config*.toml' --exclude __pycache__ --exclude .pytest_cache \
+  --exclude 'runs_*' --exclude '/config*.toml' --exclude '/config*.json' --exclude __pycache__ --exclude .pytest_cache \
   --exclude .DS_Store ./ "$user@$host:DAQ/"
 rsync -a config.t7.example.toml "$user@$host:DAQ/"
 rsync -ab --suffix=.old config.usb.toml "$user@$host:DAQ/config.toml"
