@@ -97,7 +97,7 @@ sensors  = ["P-250bar", "P-400bar"]
 sensor   = "P-250bar"
 
 [[channels]]
-name     = "continuity"   # sense node of the continuity divider (see README)
+name     = "continuity"   # sense node of the continuity divider (see docs/wiring.md)
 unit     = "V"
 physical = "AIN3"
 terminal = "rse"
@@ -204,7 +204,7 @@ countdown_options  = [5, 10]  # choices in the station
 require_continuity = true
 hold_timeout_s     = 0.5      # "Hold SHIFT" countdown: abort this long after the last signal
 
-# Optional arming hardware in series with the igniter relay (see README). Try it with:
+# Optional arming hardware in series with the igniter relay (see docs/wiring.md). Try it with:
 #   python -m staticfire.arming --config config.toml
 [arming]
 shift_line    = ""       # e.g. "FIO3": relay that closes while SHIFT is held at the station
@@ -215,14 +215,14 @@ servo_off_us  = 1100
 servo_rest_us = 1500     # out of the way, so the switch can be flipped by hand
 servo_move_s  = 0.6
 
-# Optional warning buzzer at the stand, on its own output (see README). Not used in
+# Optional warning buzzer at the stand, on its own output (see docs/wiring.md). Not used in
 # external ignition mode. Test it with:  python -m staticfire.buzzer --config config.toml
 [buzzer]
 line               = ""       # e.g. "FIO1"; "" = no buzzer
 active_low         = false    # true for a relay module that switches ON when its input is LOW
 sounds             = "both"   # "armed", "countdown" or "both"
 
-# Optional weather station and GPS, connected to the stand computer (see README). The values
+# Optional weather station and GPS, connected to the stand computer (see docs/wiring.md). The values
 # at the moment of firing are saved in a ..._fire.csv file. Check the sensors with:
 #   python -m staticfire.weather --config config.toml
 [weather]
@@ -259,7 +259,7 @@ batch     = 5                 # samples per radio packet
 status_hz = 2
 
 # --------------------------------------------------------------- radio
-# XBee 3 pair in transparent mode (see README "XBee 3 setup").
+# XBee 3 pair in transparent mode (see docs/setup.md).
 [radio]
 type            = "serial"
 stand_port      = "/dev/ttyUSB0"              # XBee on the stand Pi

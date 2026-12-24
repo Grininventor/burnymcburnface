@@ -5,7 +5,7 @@
 | **Burny-Pi.zip** | Stand program for the Raspberry Pi, see `INSTALL.txt` inside |
 | **Burny-Weather-Station.zip** | Program for the Raspberry Pi Pico weather station |
 
-**Linux:** run the station from the source code, see the README.
+**Linux:** run the station from the source code, see CONTRIBUTING.md.
 
 **First start.** The apps are not signed, so your computer warns about them.
 Mac: open the app once, then *System Settings → Privacy & Security → Open Anyway*.

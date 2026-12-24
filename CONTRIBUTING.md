@@ -1,11 +1,6 @@
-# Changing Burny McBurnface
+# Changing the code
 
-You're welcome to clone it, change it for your own stand and share your version. The licence is
-[GPL version 3](LICENSE): if you give your version to others, give them its source code under the
-same licence. You don't have to publish what you only use yourself.
-
-## Start
-You need Python 3.11 or newer and Git, on macOS, Windows or Linux. No hardware.
+You need Python 3.11 or newer and Git, but no hardware.
 
 ```bash
 git clone https://github.com/Grininventor/static-fire-daq.git
@@ -16,52 +11,37 @@ pip install -r requirements-station.txt -r requirements-stand-t7.txt pytest
 cp config.t7.example.toml config.toml
 python -m staticfire.station --open local --sim
 ```
+On Windows: `py -m venv .venv`, `.venv\Scripts\activate`, and `copy` instead of `cp`.
 
-On Windows use `py -m venv .venv`, `.venv\Scripts\activate` and `copy` instead of `cp`.
-
-That is the app with a simulated T7, which only records. To try arming and firing too, set
-`type = "udp"` under `[radio]` in `config.toml`, then start the stand and the station in two
-terminals:
-
+To practise firing, set `type = "udp"` under `[radio]` in `config.toml` and run these in two terminals:
 ```bash
 python -m staticfire.stand_gui --config config.toml --sim
 python -m staticfire.station --config config.toml --open station
 ```
 
-`config.toml` and the recordings are ignored by Git, so your own settings stay on your computer.
+## Where to look
+The first lines of each file in `staticfire/` say what it does. New sensors and pins only need
+`config.toml`.
 
-## Where things are
-The table under [Files](README.md#files) says what each file does. For common changes:
-
-| You want to | Look at |
+| To change | See |
 |---|---|
-| add a sensor | only `[sensors]` in your `config.toml` |
-| use other pins or relays | only your `config.toml` |
-| support another DAQ | `staticfire/hardware.py`: a class like `T7Daq`, and one for the fire line like `T7Igniter` |
-| change what is calculated | `staticfire/analysis.py` |
-| change the look | `staticfire/theme.py`, `dashboard.py`, `station.py` |
-| change what the stand allows | `staticfire/stand.py`. Read the next part first |
+| the firing rules, recording | `stand.py` |
+| the DAQ | `hardware.py`: classes like `T7Daq` and `T7Igniter` |
+| the calculations | `analysis.py`, `ballistics.py` |
+| the app | `app.py`, `station.py`, `dashboard.py`, `theme.py` |
 
 ## Safety
-This program can light a rocket motor.
-
-- The **stand** decides what is allowed, never the station: a bug or a lost link at the station
-  must not be able to fire. Keep every check in `stand.py`.
+- Every safety check belongs in `stand.py`: a fault at the station must never be able to fire.
 - The fire line must be safe at start, at exit and after a crash.
-- Try changes with the simulator, then on the real stand with a lamp or meter **instead of an
-  igniter**. Never test new code with a motor.
-- Read [Safety design](README.md#safety-design). The physical arm key stays, whatever the software does.
+- Try changes with the simulator, then with a lamp or meter. Never test new code with an igniter or motor.
 
-## Tests
-```bash
-python -m pytest tests
-```
+## Tests and pull requests
+`python -m pytest tests` takes several minutes, silently; one file at a time is faster. Add a test for
+what you change, and say in the pull request whether you tried it on real hardware. Your change is
+published under the same licence, [GPL version 3](LICENSE).
 
-They need no hardware and make no sound, and take several minutes. While you work, run only the
-file that fits, such as `python -m pytest tests/test_system.py`. Add a test for what you change,
-above all in `stand.py`.
-
-## Sharing a change
-Fork the repository on GitHub, push your change to a branch and open a pull request. Say what it
-changes, and whether you tried it on real hardware. By opening one you agree that your change is
-published under the same licence.
+## Making a release
+Raise `__version__` in `staticfire/__init__.py`, and `LEVEL` in `staticfire/update.py` if the Pi needs
+more than new Python files. Commit, then `git tag v0.2.0 && git push origin v0.2.0`. GitHub builds the
+downloads and makes a draft for you to publish. To build only the app: `packaging/build_mac.sh`, or
+`python packaging/build_app.py` on Windows.

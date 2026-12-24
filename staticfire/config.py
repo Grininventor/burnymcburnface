@@ -31,7 +31,7 @@ DEFAULTS: dict = {
         "ignition_sense_v": 2.0,  # ... ignition when that channel exceeds this (volts)
         "detect_thrust_n": 10.0,  # external mode: also trigger on a thrust rise (0 = off)
         "fire_line": "FIO0",
-        "active_low": True,       # relay switches ON when the line is LOW, see README
+        "active_low": True,       # relay switches ON when the line is LOW, see docs/wiring.md
         "pulse_s": 1.0,
         "continuity_channel": "",  # name of an AI channel, "" = no continuity check
         "continuity_min_v": 0.5,

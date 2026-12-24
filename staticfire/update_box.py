@@ -75,7 +75,7 @@ class UpdateBox(QtWidgets.QGroupBox):
                 self.linked = False                 # ask again
             else:
                 self.show_text("Too old to be updated from here. Install it once more on the stand "
-                               "computer (see \"Updating the stand\" in the README); after that, "
+                               "computer (see INSTALL.txt in Burny-Pi.zip); after that, "
                                "this button does it.", True)
                 self.told.emit("the program on the stand computer is older than this app", True)
             return

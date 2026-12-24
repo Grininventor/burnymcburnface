@@ -20,11 +20,15 @@ It installs what is missing, including LabJack's driver. Settings are in DAQ/con
 
 B. The Pi has no internet
 -------------------------
-From a Mac, through one USB cable. Unzip Burny-Pi.zip there, then in its DAQ folder:
+From a Mac, through one USB cable. In Raspberry Pi Imager, set a username, a password and SSH, and
+leave Wi-Fi empty. Unzip Burny-Pi.zip on the Mac, then in its DAQ folder:
 
     python3 setup/fetch_offline.py              (once, with internet)
-    bash setup/prepare_card.sh                  (with the Pi's new SD card in the Mac)
-    bash setup/pi_usb.sh USERNAME --t7          (once the Pi has started, connected by USB)
+    bash setup/prepare_card.sh                  (new SD card in the Mac, before the Pi's first start)
+    bash setup/pi_usb.sh USERNAME --t7          (card in the Pi, its USB-C socket connected to the Mac)
+
+The last one also makes config.usb.toml, with the settings the station needs. Without --t7 the Pi
+runs a simulator.
 
 Updates
 -------
