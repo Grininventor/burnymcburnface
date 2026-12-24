@@ -278,6 +278,10 @@ bind_host       = "0.0.0.0"
 enabled = true     # status for `python -m staticfire.screen` on the stand computer
 port    = 5761
 
+[update]
+from = "usb"       # the station may update the stand program over: "usb" (the Pi's USB cable),
+                   # "network" (anyone on that network could then replace it) or "off"
+
 [station]
 data_dir      = "runs_station"
 plot_window_s = 30

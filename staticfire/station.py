@@ -23,6 +23,7 @@ from .dashboard import (KINDS, HeaderCell, LinkMonitor, LiveGraph, TestCard, Val
                         show_number)
 from .inputs_box import InputsBox
 from .protocol import NO_DAQ
+from .update_box import UpdateBox
 from .plotview import BurnRateView, CombinedView, ThrustView
 from .runfile import export_csv, load_run, update_meta
 from .station_client import CommandError, StationClient
@@ -327,6 +328,11 @@ class FiringPage(QtWidgets.QWidget):
         rl.addWidget(self.chk_auto, 2, 0, 1, 2)
         rl.setColumnStretch(0, 1)
         side.addWidget(rbox)
+        self.update_box = None
+        if main.kind != "daq":                 # a T7 here: the stand program is this app's own
+            self.update_box = UpdateBox(client)
+            self.update_box.told.connect(self.say)
+            side.addWidget(self.update_box)
         side.addStretch(1)
 
         # ---- wiring
@@ -1149,6 +1155,8 @@ class FiringPage(QtWidgets.QWidget):
                 "No connection to the stand." if not link else
                 "The program on the stand computer is too old for this: update it."
                 if now is None else "Only while the stand is SAFE and not recording."))
+        if self.update_box:
+            self.update_box.refresh(link, bool(safe and not rec and not self.downloading))
         for ch, cb in self.sensor_boxes.items():
             cb.setEnabled(safe and not rec)
             want = stand_sensors.get(ch)

@@ -1,4 +1,4 @@
-"""Entry point for the "Burny McBurnface Stand Simulator" Mac app."""
+"""Entry point for the "Burny McBurnface Stand Simulator" app."""
 from staticfire.appsupport import app_config_path
 from staticfire.stand_gui import main
 

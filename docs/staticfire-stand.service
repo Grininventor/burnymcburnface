@@ -9,6 +9,9 @@ After=network.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/DAQ
+# The station may update the program. The guard goes back to the old one if the new one fails
+Environment=STATICFIRE_UPDATES=1
+ExecStartPre=-/usr/bin/env python3 /home/pi/DAQ/setup/update_guard.py
 # The time from the T7-Pro's clock, as root (+). The stand starts even if this fails (-)
 ExecStartPre=-+/usr/bin/env PYTHONDONTWRITEBYTECODE=1 timeout 20 /home/pi/DAQ/.venv/bin/python -m staticfire.t7clock --use --config config.toml
 ExecStart=/home/pi/DAQ/.venv/bin/python -m staticfire.stand --config config.toml

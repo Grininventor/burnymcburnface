@@ -678,36 +678,58 @@ The T7 also works on a laptop (Windows, macOS or Linux): set it up as above and 
 (the station reads the channel names and units from it). Only the radio port names
 differ between the two machines.
 
-## Mac apps
+## Downloads
+A release has these files. (Linux: run the station from the source code, see above.)
 
-Two apps can be built for macOS, so you can test without a terminal:
+| File | For |
+|---|---|
+| `Burny-Mac.zip` | the two apps, for Macs with Apple silicon |
+| `Burny-Windows.zip` | the same for Windows 10 and 11, 64-bit |
+| `Burny-Pi.zip` | stand program for the Raspberry Pi; `INSTALL.txt` inside explains it |
+| `Burny-Weather-Station.zip` | program for the Raspberry Pi Pico weather station |
 
-- **Burny McBurnface.app**: the ground station GUI.
-- **Burny McBurnface Stand Simulator.app**: a simulated stand (no hardware). Its window
-  shows the same screen as the Pi, and the log. Run both at once for a complete test on one Mac.
+- **Burny McBurnface**: the ground station.
+- **Burny McBurnface Stand Simulator**: a simulated stand (no hardware). Its window shows the
+  same screen as the Pi, and the log. Run both at once for a complete test on one computer.
 
-Build them (about a minute; the results land in `dist/`):
+Both use **`Documents/StaticFire/config.toml`** in your home folder. It's created on first
+launch, set to talk over UDP on this computer, so the two apps find each other straight away.
+Run data goes to `runs_stand/` and `runs_station/` next to that config. To use the XBee radios,
+edit that file (the station's **Settings → Open config file**), set `[radio]` as in
+`config.t7.example.toml`, then press **Disconnect** and open the page again.
+
+- The apps aren't signed. Mac: open the app once, then *System Settings → Privacy & Security →
+  Open Anyway*. Windows: unzip everything first, then *More info → Run anyway*.
+- The first launch of the station is slow (10–20 s).
+
+### Updating the stand
+Install the new app on the station computer, connect the stand by cable and open **DAQ → Remote
+DAQ → Test setup and runs**. If the stand's program differs, **Update the stand** sends it the
+app's. This needs no internet, password or terminal.
+
+- Only while the stand is SAFE and not recording. It can't be armed during the update.
+- The stand first tries the new program with its own config. It then restarts, and goes back to
+  the old program if the new one doesn't start or doesn't hear the station within 3 minutes.
+- Recordings, config, calibrations and chosen inputs stay.
+- **Who may do it:** `[update] from = "usb"` (default) accepts only the Pi's USB cable,
+  `"network"` any computer that reaches the stand, `"off"` nobody. It never works over radio.
+- It needs a stand installed as a service by `setup/pi_setup.sh` from version 0.2.0 on. For an
+  older one, or when the app says that more than new files is needed, install it again: see
+  `INSTALL.txt` in `Burny-Pi.zip`, or `bash setup/pi_usb.sh USERNAME --t7` from a Mac.
+
+### Making a release
+Raise `__version__` in `staticfire/__init__.py` (and `LEVEL` in `staticfire/update.py` if the Pi
+needs more than new Python files), commit, then:
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+GitHub builds all four files (`.github/workflows/release.yml`) and makes a **draft** release;
+nobody else sees it until you press **Publish**. To build only the apps, on a Mac:
 ```bash
 .venv/bin/pip install -r requirements-station.txt -r requirements-stand-t7.txt pyinstaller
 packaging/build_mac.sh
 ```
-
-Both apps use **`~/Documents/StaticFire/config.toml`**. It's created from
-`config.t7.example.toml` on first launch, set to talk over UDP on this Mac, so the two
-apps find each other straight away. Run data goes to `runs_stand/` and `runs_station/`
-next to that config. To use the XBee radios, edit that file (the station's
-**Settings → Open config file**), set `[radio]` as in `config.t7.example.toml`, then press
-**Disconnect** and open the page again.
-
-Notes:
-- The first launch of the station is slow (10–20 s) while matplotlib builds its font
-  cache.
-- The apps are built for this Mac's processor (Apple Silicon or Intel) and aren't
-  notarised. On another Mac, right-click → **Open** the first time to get past
-  Gatekeeper.
-- The real stand isn't packaged as an app: on the Pi it runs headless as
-  a service (see Installation). `python -m staticfire.stand_gui --config config.toml`
-  gives it the same window on a desktop computer.
+On Windows: `python packaging/build_app.py`. The results are in `dist/`.
 
 ## Running
 

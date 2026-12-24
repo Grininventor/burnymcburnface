@@ -24,6 +24,7 @@ import time
 from . import weather
 from .protocol import NO_DAQ
 from .config import load_config
+from .update import own_build
 
 W, H = 800, 480
 STALE_S = 1.5            # no status for this long -> NO DATA
@@ -246,6 +247,7 @@ def main(argv=None) -> None:
     ap.add_argument("--window", action="store_true", help="window instead of full screen")
     a = ap.parse_args(argv)
     cfg = load_config(a.config)
+    own_build()                              # before an update changes the files
     if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm":
         # Raspberry Pi without a desktop: SDL's own choice, "opengl", gives a black screen there
         os.environ.setdefault("SDL_RENDER_DRIVER", "opengles2")
@@ -270,6 +272,9 @@ def main(argv=None) -> None:
         new = receive(sock)
         if new is not None:
             st, last = new, now
+            if st.get("build", own_build()) != own_build():
+                pg.quit()                    # the stand was updated: start again as the new one
+                return
         elif now - last > STALE_S:
             st = None
         if now >= next_slow:

@@ -60,6 +60,7 @@ from .hardware import (DaqMissing, NoDaq, NullIgniter, daq_gone, daq_present, ma
                        make_hardware, remake_daq, volts_to_eng)
 from .runfile import Recorder
 from .transport import make_transport
+from .update import Updater, own_build
 from .weather import make_weather, save_fire_file
 
 log = logging.getLogger("stand")
@@ -90,6 +91,8 @@ class StandNode:
         self.fire_mode = "free"                   # "hold": letting go of SHIFT aborts
         self.last_hold = 0.0                      # last sign that SHIFT is held
         self.tx = transport or make_transport(cfg["radio"], "stand")
+        self.updater = Updater(cfg, self.tx)
+        self.restart = False              # end, to be started again as the new program
         self.dec = P.FrameDecoder()
         self.rec = Recorder(cfg["recording"]["data_dir"], cfg["channels"])
         recovered = self.rec.recover_orphans()
@@ -710,6 +713,20 @@ class StandNode:
             if cmd == "ping":
                 return {"ok": True, "msg": "pong"}
 
+            if cmd == "about":
+                return self.updater.about()
+
+            if cmd in ("update_begin", "update_apply") and (self.state != SAFE or self.rec.active):
+                return {"ok": False, "msg": "update only when SAFE and not recording"}
+            if cmd == "update_begin":
+                return self.updater.begin(m)
+            if cmd == "update_missing":
+                return self.updater.missing(m)
+            if cmd == "update_apply":
+                return self.updater.apply(m)
+            if cmd in ("arm", "rec_start") and self.state == SAFE and self.updater.busy:
+                return {"ok": False, "msg": "the stand program is being updated"}
+
             if cmd in ("abort", "disarm") and self.external:
                 if self.state == WAITING:
                     self._end_wait(f"stopped by station ({cmd})")
@@ -1104,6 +1121,8 @@ class StandNode:
             if now >= self._screen_wx[0]:
                 self._screen_wx = (now + 1.0, self._wx())
             st["wx"] = self._screen_wx[1]
+        if self.updater.on:
+            st["build"] = own_build()
         return st
 
     def _send_screen(self) -> None:
@@ -1137,6 +1156,8 @@ class StandNode:
                         d = fr.json()
                         if "hold" in d:
                             self._on_hold(d["hold"])
+                    if fr.type == P.Msg.UPDATE:
+                        self.updater.chunk(fr.body)
                     if fr.type == P.Msg.CMD:
                         ack = self.handle_cmd(fr.json())
                         self.send_json(P.Msg.ACK, ack)
@@ -1147,6 +1168,11 @@ class StandNode:
                             self.send_json(P.Msg.STATUS, self.status())
                 self.tick()
                 self._resend_events()
+                idle = self.state == SAFE and not self.rec.active
+                if self.updater.watch(self.last_hb, idle) or (
+                        self.updater.step == "ready" and idle and self.updater.install()):
+                    self.restart = True
+                    self.running = False
                 if time.monotonic() >= next_status:
                     self.send_json(P.Msg.STATUS, self._status_wx())
                     fast = self.state in (ARMED, COUNTDOWN, FIRING)
@@ -1192,6 +1218,8 @@ def run_stand(cfg: dict, simulate: bool = False, transport=None, started=lambda 
         node.reconnect = not simulate
         started(node)
         node.run()
+        if node.restart:
+            raise SystemExit(3)               # the service starts the other program
         if not node.daq_changed:
             return
         old, no_daq = node, not node.no_daq
@@ -1202,7 +1230,13 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Static fire stand node")
     ap.add_argument("--config", default="config.toml")
     ap.add_argument("--sim", action="store_true", help="simulate the DAQ and igniter")
+    ap.add_argument("--check", action="store_true",
+                    help="only see whether the program and the config load")
     a = ap.parse_args(argv)
+    if a.check:
+        from . import screen, station_client  # noqa: F401    all that runs on a stand
+        load_config(a.config)
+        return
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config(a.config)

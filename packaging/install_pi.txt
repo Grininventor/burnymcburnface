@@ -1,0 +1,36 @@
+Burny McBurnface: the stand program for a Raspberry Pi with a LabJack T7
+========================================================================
+
+You need a Raspberry Pi 5 (others work too) with Raspberry Pi OS Lite, 64-bit.
+
+A. The Pi has internet
+----------------------
+On the Pi:
+
+    sudo apt install -y unzip
+    unzip Burny-Pi.zip          (in your home folder: it makes a folder DAQ)
+    cd DAQ
+    bash setup/pi_setup.sh --screen --stand --cable
+
+  --screen   the status screen on HDMI; leave it out without a screen
+  --stand    start the stand program at every boot (--sim instead: simulated, without a T7)
+  --cable    the station is connected by USB or network cable, not by radio
+
+It installs what is missing, including LabJack's driver. Settings are in DAQ/config.toml.
+
+B. The Pi has no internet
+-------------------------
+From a Mac, through one USB cable. Unzip Burny-Pi.zip there, then in its DAQ folder:
+
+    python3 setup/fetch_offline.py              (once, with internet)
+    bash setup/prepare_card.sh                  (with the Pi's new SD card in the Mac)
+    bash setup/pi_usb.sh USERNAME --t7          (once the Pi has started, connected by USB)
+
+Updates
+-------
+Connect the stand by cable, open DAQ > Remote DAQ in the station app and go to "Test setup and
+runs". If the app has a newer program than the stand, "Update the stand" installs it. For a
+version that needs more than that, the app says so: do the steps above again. Recordings and
+calibrations stay.
+
+Never connect a real igniter while you are setting this up.

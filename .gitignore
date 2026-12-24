@@ -20,3 +20,8 @@ config.toml
 # Files for a Pi without internet (setup/fetch_offline.py)
 setup/offline/
 config.usb.toml
+staticfire.old/
+staticfire.bad/
+update_tmp/
+update_state.json*
+/release/

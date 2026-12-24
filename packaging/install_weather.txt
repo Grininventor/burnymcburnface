@@ -1,0 +1,17 @@
+Burny McBurnface: weather station (Raspberry Pi Pico)
+=====================================================
+
+First installation
+1. Wire the sensors as shown at the top of main.py. Set MAGNETS and CUP_RADIUS_MM there to match
+   your cup wheel.
+2. Install MicroPython on the Pico: hold BOOTSEL while plugging it in, then copy the .uf2 file
+   for your board from https://micropython.org/download/ to the drive that appears.
+3. Copy main.py to the Pico, for example with Thonny (File > Save as > Raspberry Pi Pico). It
+   starts whenever the Pico gets power; its light blinks.
+4. In the stand's config, under [weather]: wind = "nmea", and wind_port from /dev/serial/by-id/.
+
+Updates
+Note your MAGNETS, CUP_RADIUS_MM and pins, copy the new main.py over the old one, and set them
+again. The calibration (wind_factor, wind_offset_deg) is in the stand's config and stays.
+
+This has not been tried on real hardware yet.

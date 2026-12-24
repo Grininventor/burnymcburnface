@@ -106,6 +106,9 @@ DEFAULTS: dict = {
         "enabled": True,          # send status to staticfire.screen on this computer
         "port": 5761,
     },
+    "update": {
+        "from": "usb",            # who may replace the stand program, see update.py:
+    },                            # "usb" (its USB cable), "network" or "off"
     "station": {
         "data_dir": "runs_station",
         "plot_window_s": 30,
@@ -278,6 +281,8 @@ def validate(cfg: dict) -> None:
         cfg["safety"]["require_continuity"] = False
     if cfg["igniter"]["pulse_s"] > 5:
         raise ValueError("igniter pulse_s > 5 s is not allowed")
+    if cfg["update"]["from"] not in ("usb", "network", "off"):
+        raise ValueError('update.from must be "usb", "network" or "off"')
 
 
 def _check_arming(cfg: dict) -> None:

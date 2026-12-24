@@ -30,6 +30,7 @@ class Msg(IntEnum):
     TELEM = 5        # stand -> station   binary samples (decimated)
     FILE_CHUNK = 6   # stand -> station   binary file piece
     EVENT = 7        # stand -> station   json {"event":..,...} (log line)
+    UPDATE = 8       # station -> stand   binary piece of a new program, as FILE_CHUNK
 
 
 # ---------------------------------------------------------------- CRC / COBS

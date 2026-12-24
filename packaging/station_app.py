@@ -1,10 +1,13 @@
-"""Entry point for the "Burny McBurnface" Mac app."""
+"""Entry point for the "Burny McBurnface" app."""
 import os
+import sys
 from pathlib import Path
 
 # PyInstaller points matplotlib at a new temporary folder on every launch, which
 # rebuilds its font cache each time (~10 s). Keep it in a persistent cache.
-_mpl = Path.home() / "Library" / "Caches" / "StaticFire" / "matplotlib"
+_cache = Path.home() / "Library" / "Caches" if sys.platform == "darwin" else \
+    Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache")
+_mpl = _cache / "StaticFire" / "matplotlib"
 _mpl.mkdir(parents=True, exist_ok=True)
 os.environ["MPLCONFIGDIR"] = str(_mpl)
 

@@ -3,7 +3,8 @@
 #   bash setup/pi_setup.sh              # add --screen for the HDMI status screen,
 #                                       # --weather for a BME280 on the I2C pins,
 #                                       # --stand to start the stand program at every boot,
-#                                       # --sim the same, but simulated (no T7 needed)
+#                                       # --sim the same, but simulated (no T7 needed),
+#                                       # --cable for a station on a USB or network cable
 # Installs Python packages with apt, and LabJack's LJM driver (downloaded from
 # files.labjack.com) if it is missing. Asks for your password (sudo).
 # With the files of setup/fetch_offline.py in setup/offline, it needs no internet.
@@ -77,8 +78,18 @@ if ! ldconfig -p | grep -q libLabJackM; then
   sudo ldconfig
 fi
 
+# this program replaces any update from the station
+rm -rf staticfire.old staticfire.bad update_tmp update_state.json
+
 sudo usermod -aG dialout "$USER"          # serial radio access, after the next login
-[ -f config.toml ] || cp config.t7.example.toml config.toml
+if [ ! -f config.toml ]; then
+  cp config.t7.example.toml config.toml
+  if [[ " $* " == *" --cable "* ]]; then      # no radio: the same settings as pi_usb.sh makes
+    sed -i -e 's|^type  *= "serial"|type            = "udp"|' \
+      -e 's|^max_bytes_per_s *=.*|max_bytes_per_s = 0|' \
+      -e 's|^chunk_size  *=.*|chunk_size      = 1200|' config.toml
+  fi
+fi
 if [[ " $* " == *" --weather "* ]]; then
   sudo raspi-config nonint do_i2c 0         # 0 = on
   sudo usermod -aG i2c "$USER"
@@ -97,7 +108,7 @@ fi
 if [[ " $* " == *" --stand "* || " $* " == *" --sim "* ]]; then
   sim=""; [[ " $* " == *" --sim "* ]] && sim=" --sim"
   sed -e "s|^User=.*|User=$USER|" -e "s|/home/pi/DAQ|$PWD|g" -e "/^ExecStart=/s|\$|$sim|" \
-    ${sim:+-e /^ExecStartPre=/d} \
+    ${sim:+-e /^ExecStartPre=.*t7clock/d} \
     docs/staticfire-stand.service | sudo tee /etc/systemd/system/staticfire-stand.service >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl enable staticfire-stand

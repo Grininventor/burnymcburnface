@@ -107,6 +107,10 @@ class StationClient:
         except Exception as e:
             log.error("radio write failed: %s", e)
 
+    def send_raw(self, mtype: int, body: bytes) -> None:
+        self.seq = (self.seq + 1) & 0xFFFF
+        self.tx.write(P.encode_frame(mtype, self.seq, body))
+
     def _hb_loop(self) -> None:
         while self.running:
             self._beat()

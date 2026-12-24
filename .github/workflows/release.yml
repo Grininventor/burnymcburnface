@@ -1,0 +1,71 @@
+# Builds everything people can download. By hand (Actions > release > Run workflow) it only
+# builds. For a release: raise __version__ in staticfire/__init__.py, commit, then
+#   git tag v0.2.0 && git push origin v0.2.0
+# which makes a DRAFT release: nobody sees it until you press Publish.
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  apps:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements-station.txt -r requirements-stand-t7.txt pyinstaller pytest
+      - run: python -m pytest -q tests/test_update.py tests/test_units.py tests/test_backends.py
+      - run: python packaging/build_app.py
+      - run: python packaging/check_app.py
+      - run: python packaging/make_release.py --apps
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apps-${{ runner.os }}
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  stand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 packaging/make_release.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stand
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [apps, stand]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must be the version of the program
+        run: grep -qF "__version__ = \"${TAG#v}\"" staticfire/__init__.py
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - run: gh release create "$TAG" release/* --draft --title "Burny McBurnface ${TAG#v}" --notes-file packaging/release_notes.md
