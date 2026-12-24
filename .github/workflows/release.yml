@@ -26,6 +26,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+          cache-dependency-path: requirements-*.txt
       - run: python -m pip install -r requirements-station.txt -r requirements-stand-t7.txt pyinstaller pytest
       - run: python -m pytest -q tests/test_update.py tests/test_units.py tests/test_backends.py
       - run: python packaging/build_app.py
