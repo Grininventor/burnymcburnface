@@ -3,6 +3,10 @@
 Records solid rocket motor static fires with a LabJack T7, fires the igniter from a safe distance,
 and works out thrust, impulse, Isp, c\* and more.
 
+> **Work in progress.** Things change often, and parts haven't been tried on real hardware yet (see
+> [the list](#more)). There is no release to download yet: to try it, run it from the source code as
+> described in [CONTRIBUTING.md](CONTRIBUTING.md). No hardware needed.
+
 | ![live](docs/station_live.png) | ![analysis](docs/station_analysis.png) |
 |---|---|
 
@@ -24,7 +28,7 @@ and works out thrust, impulse, Isp, c\* and more.
 
 ## Install
 
-| Download from the latest release | For |
+| Download (once there is a release) | For |
 |---|---|
 | `Burny-Mac.zip` | the app, for Macs with Apple silicon |
 | `Burny-Windows.zip` | the app, for Windows 10 and 11 |
