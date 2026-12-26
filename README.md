@@ -2,7 +2,7 @@
 
 My custom ground station for rocketry. It started as a DAQ with remote features for static fires, and
 grew into a full ground station: data acquisition with a LabJack T7, remote ignition, static fire
-analysis (thrust, impulse, Isp, c\* and more), Altus Metrum flight computers, weather, and maybe much
+analysis (thrust, impulse, Isp, c\* and more), Altus Metrum flight computers, a weather station, and maybe much
 more to come.
 
 > **Work in progress.** Things change often, and parts haven't been tried on real hardware yet (see
