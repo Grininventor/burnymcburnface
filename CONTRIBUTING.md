@@ -3,8 +3,8 @@
 You need Python 3.11 or newer and Git, but no hardware.
 
 ```bash
-git clone https://github.com/Grininventor/static-fire-daq.git
-cd static-fire-daq
+git clone https://github.com/Grininventor/burnymcburnface.git
+cd burnymcburnface
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-station.txt -r requirements-stand-t7.txt pytest
